@@ -1,12 +1,8 @@
-﻿using System;
-using System.Threading.Tasks;
-using TransactionProcessing.ClientProxyBase;
-using TransactionProcessing.Shared.IntegrationTesting.TestContainers;
+﻿using TransactionProcessing.Shared.IntegrationTesting.TestContainers;
 
 namespace TransactionProcessing.Shared.IntegrationTesting.Tests;
 
 using Logger;
-using Microsoft.AspNetCore.Http;
 using NLog;
 using Reqnroll;
 

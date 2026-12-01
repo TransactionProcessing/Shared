@@ -10,9 +10,11 @@ namespace TransactionProcessing.Shared.HealthChecks;
 public class HealthCheckClient : IHealthCheckClient
 {
     private readonly HttpClient HttpClient;
+    private readonly Action<String> Diagnostic;
 
-    public HealthCheckClient(HttpClient httpClient) {
+    public HealthCheckClient(HttpClient httpClient, Action<String> diagnostic = null) {
         this.HttpClient = httpClient;
+        this.Diagnostic = diagnostic;
     }
 
     public async Task<Result<String>> PerformHealthCheck(String scheme, 
@@ -24,6 +26,16 @@ public class HealthCheckClient : IHealthCheckClient
         HttpRequestMessage request = new(HttpMethod.Get, requestUri);
 
         HttpResponseMessage responseMessage = await this.HttpClient.SendAsync(request);
+        if (responseMessage.IsSuccessStatusCode == false)
+        {
+            String responseBody = await responseMessage.Content.ReadAsStringAsync(cancellationToken);
+            String bodyDetails = String.IsNullOrWhiteSpace(responseBody)
+                ? "response body was empty"
+                : $"response body: {responseBody}";
+            this.Diagnostic?.Invoke(
+                $"Health check GET [{requestUri}] returned HTTP {(Int32)responseMessage.StatusCode} " +
+                $"{responseMessage.ReasonPhrase}; {bodyDetails}");
+        }
 
         Result<String> responseData = await this.HandleResponse(responseMessage, cancellationToken);
 

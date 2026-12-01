@@ -1,7 +1,7 @@
 ﻿@base
 Feature: DockerHelperTest
 
-@ignore
+#@ignore
 Scenario: Test Container Startup Sequence
 
 @ignore
