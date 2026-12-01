@@ -602,7 +602,7 @@ public abstract class BaseDockerHelper{
             }
         }
 
-        this.ConfigureHttpsContainer(environmentVariables, DockerPorts.MessagingServiceDockerPort);
+        this.ConfigureHttpsContainer(environmentVariables, DockerPorts.SecurityServiceDockerPort);
 
         var imageDetails = this.GetRequiredImageDetails(ContainerType.SecurityService);
 
