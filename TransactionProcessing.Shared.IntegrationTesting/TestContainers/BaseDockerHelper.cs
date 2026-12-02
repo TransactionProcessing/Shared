@@ -735,11 +735,11 @@ public abstract class BaseDockerHelper{
 
         Dictionary<String, String> environmentVariables = this.GetCommonEnvironmentVariables();
         environmentVariables.Add("AppSettings:SubscriptionFilter","TransactionProcessor");
-        environmentVariables.Add("OperatorConfiguration:Safaricom:Url",$"https://{this.TestHostContainerName}:{DockerPorts.TestHostPort}/api/safaricom");
-        environmentVariables
-            .Add($"OperatorConfiguration:PataPawaPostPay:Url",$"https://{this.TestHostContainerName}:{DockerPorts.TestHostPort}/PataPawaPostPayService/basichttp");
-        environmentVariables.Add($"OperatorConfiguration:PataPawaPrePay:Url",$"https://{this.TestHostContainerName}:{DockerPorts.TestHostPort}/api/patapawaprepay");
-        environmentVariables.Add("ConnectionStrings:TransactionProcessorReadModel", this.SetConnectionString( "TransactionProcessorReadModel", this.UseSecureSqlServerDatabase));
+        environmentVariables.Add("OperatorConfiguration:Safaricom:Url", $"https://{this.TestHostContainerName}:{DockerPorts.TestHostPort}/api/safaricom");
+        environmentVariables.Add($"OperatorConfiguration:PataPawaPostPay:Url", $"https://{this.TestHostContainerName}:{DockerPorts.TestHostPort}/PataPawaPostPayService/basichttp");
+        environmentVariables.Add($"OperatorConfiguration:PataPawaPrePay:Url", $"https://{this.TestHostContainerName}:{DockerPorts.TestHostPort}/api/patapawaprepay");
+        environmentVariables.Add($"OperatorConfiguration:AgencyBanking:Url", $"https://{this.TestHostContainerName}:{DockerPorts.TestHostPort}/api/agencybanking");
+        environmentVariables.Add("ConnectionStrings:TransactionProcessorReadModel", this.SetConnectionString("TransactionProcessorReadModel", this.UseSecureSqlServerDatabase));
 
         Dictionary<String, String> additionalEnvironmentVariables = this.GetAdditionalVariables(ContainerType.TransactionProcessor);
 
