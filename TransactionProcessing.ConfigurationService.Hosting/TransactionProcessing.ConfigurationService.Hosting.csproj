@@ -1,4 +1,4 @@
-﻿<Project Sdk="Microsoft.NET.Sdk.Web">
+<Project Sdk="Microsoft.NET.Sdk.Web">
   <PropertyGroup>
     <TargetFramework>net11.0</TargetFramework>
     <ImplicitUsings>enable</ImplicitUsings>
@@ -15,6 +15,7 @@
     <PackageReference Include="Microsoft.AspNetCore.OpenApi" />
     <PackageReference Include="Microsoft.Extensions.Hosting.WindowsServices" />
     <ProjectReference Include="..\TransactionProcessing.ApiDefaults\TransactionProcessing.ApiDefaults.csproj" />
+    <ProjectReference Include="..\TransactionProcessing.CertificateDefaults\TransactionProcessing.CertificateDefaults.csproj" />
     <ProjectReference Include="..\TransactionProcessing.ConfigurationService\TransactionProcessing.ConfigurationService.csproj" />
   </ItemGroup>
 </Project>
