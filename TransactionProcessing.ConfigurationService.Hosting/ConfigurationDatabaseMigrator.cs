@@ -4,9 +4,9 @@ namespace TransactionProcessing.ConfigurationService.Hosting;
 
 public static class ConfigurationDatabaseMigrator
 {
-    public const string HistoryTable = "__ConfigurationServiceMigrationsHistory";
-    public const string BaselineMigration = "20261208202026_InitialConfigurationSchema";
-    public const string SortOrderMigration = "20261208213000_EnsureLayerSortOrder";
+    public static readonly string HistoryTable = "__ConfigurationServiceMigrationsHistory";
+    public static readonly string BaselineMigration = "20261208202026_InitialConfigurationSchema";
+    public static readonly string SortOrderMigration = "20261208213000_EnsureLayerSortOrder";
 
     public static async Task MigrateAsync(ConfigurationServiceDbContext database, CancellationToken cancellationToken)
     {
