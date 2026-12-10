@@ -3,58 +3,71 @@ name: Build and Test Pull Requests
 on:
   pull_request:
     branches:
-    - main
+      - main
 
 jobs:
-  buildlinux:
-    name: "Build and Test Pull Requests"
-    env:
-        ASPNETCORE_ENVIRONMENT: "Production"
-
+  build:
+    name: Build solution
     runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v1
+
+      - name: Install .NET 11 SDK
+        uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: 11.0.x
+
+      - name: Restore NuGet packages
+        run: dotnet restore TransactionProcessing.slnx --source ${{ secrets.PUBLICFEEDURL }} --source ${{ secrets.PRIVATEFEED_URL }}
+
+      - name: Build solution
+        run: dotnet build TransactionProcessing.slnx --configuration Release --no-restore
+
+  tests:
+    name: Test ${{ matrix.project }}
+    runs-on: ubuntu-latest
+    env:
+      ASPNETCORE_ENVIRONMENT: Production
+
+    strategy:
+      fail-fast: false
+      matrix:
+        project:
+          - TransactionProcessing.Shared.Tests
+          - TransactionProcessing.UnionResults.Tests
+          - TransactionProcessing.UnionResults.AspNetCore.Tests
+          - TransactionProcessing.ApiDefaults.Tests
+          - TransactionProcessing.ConfigurationService.Tests
+          - TransactionProcessing.CertificateDefaults.Tests
+          - TransactionProcessing.Shared.EventStore.Tests
+          - TransactionProcessing.Shared.EventStoreContext.Tests
+          - TransactionProcessing.Shared.IntegrationTesting.UnitTests
+          - TransactionProcessing.Shared.IntegrationTesting.Tests
 
     steps:
-    - uses: actions/checkout@v1
-    
-    - name: Install .NET 11 SDK
-      uses: actions/setup-dotnet@v4
-      with:
-        dotnet-version: 11.0.x
+      - uses: actions/checkout@v1
 
-    - name: Restore Nuget Packages
-      run: dotnet restore TransactionProcessing.slnx --source ${{ secrets.PUBLICFEEDURL }} --source ${{ secrets.PRIVATEFEED_URL }}
+      - name: Install .NET 11 SDK
+        uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: 11.0.x
 
-    - name: Build Code
-      run: dotnet build TransactionProcessing.slnx --configuration Release
+      - name: Restore test project and dependencies
+        run: dotnet restore "${{ matrix.project }}/${{ matrix.project }}.csproj" --source ${{ secrets.PUBLICFEEDURL }} --source ${{ secrets.PRIVATEFEED_URL }}
 
-    - name: Trust root certificate
-      run: |
-        sudo cp ./TransactionProcessing.Shared.EventStoreContext.Tests/certs/ca/ca.crt /usr/local/share/ca-certificates/ca.crt
-        sudo update-ca-certificates
+      - name: Trust root certificate
+        if: matrix.project == 'TransactionProcessing.Shared.EventStoreContext.Tests'
+        run: |
+          sudo cp ./TransactionProcessing.Shared.EventStoreContext.Tests/certs/ca/ca.crt /usr/local/share/ca-certificates/ca.crt
+          sudo update-ca-certificates
 
-    - name: Run Unit Tests
-      run: |
-        echo "ASPNETCORE_ENVIRONMENT are > ${ASPNETCORE_ENVIRONMENT}"
-        dotnet test "TransactionProcessing.Shared.Tests/TransactionProcessing.Shared.Tests.csproj"
-        dotnet test "TransactionProcessing.UnionResults.Tests/TransactionProcessing.UnionResults.Tests.csproj"
-        dotnet test "TransactionProcessing.UnionResults.AspNetCore.Tests/TransactionProcessing.UnionResults.AspNetCore.Tests.csproj"
-        dotnet test "TransactionProcessing.ApiDefaults.Tests/TransactionProcessing.ApiDefaults.Tests.csproj"
-        dotnet test "TransactionProcessing.ConfigurationService.Tests/TransactionProcessing.ConfigurationService.Tests.csproj"
-        dotnet test "TransactionProcessing.CertificateDefaults.Tests/TransactionProcessing.CertificateDefaults.Tests.csproj"
+      - name: Run tests
+        run: dotnet test "${{ matrix.project }}/${{ matrix.project }}.csproj" --no-restore
 
-    - name: Run Event Store Tests
-      run: |
-        echo "ASPNETCORE_ENVIRONMENT are > ${ASPNETCORE_ENVIRONMENT}"
-        dotnet test "TransactionProcessing.Shared.EventStore.Tests/TransactionProcessing.Shared.EventStore.Tests.csproj"
-        dotnet test "TransactionProcessing.Shared.EventStoreContext.Tests/TransactionProcessing.Shared.EventStoreContext.Tests.csproj"
-
-    - name: Run Integration Tests
-      run: |
-        echo "ASPNETCORE_ENVIRONMENT are > ${ASPNETCORE_ENVIRONMENT}"
-        dotnet test "TransactionProcessing.Shared.IntegrationTesting.UnitTests/TransactionProcessing.Shared.IntegrationTesting.UnitTests.csproj"
-        dotnet test "TransactionProcessing.Shared.IntegrationTesting.Tests/TransactionProcessing.Shared.IntegrationTesting.Tests.csproj"
-
-    - uses: actions/upload-artifact@v4.4.3
-      with:
-        name: tracelogslinux
-        path: /home/runner/trace/  
+      - name: Upload trace logs
+        if: always()
+        uses: actions/upload-artifact@v4.4.3
+        with:
+          name: tracelogs-${{ matrix.project }}
+          path: /home/runner/trace/
+          if-no-files-found: ignore
