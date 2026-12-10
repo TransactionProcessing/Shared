@@ -1,8 +1,5 @@
 ---
 engines:
-  biome:
-    exclude_paths:
-      - "TransactionProcessing.ConfigurationService.Hosting/wwwroot/admin-ui.js"
   metric:
     exclude_paths:
       - "TransactionProcessing.ConfigurationService.Hosting/Migrations/**"
@@ -11,6 +8,7 @@ engines:
       - "TransactionProcessing.ConfigurationService.Hosting/Migrations/**"
 
 exclude_paths:
+  - "TransactionProcessing.ConfigurationService.Hosting/wwwroot/admin-ui.js"
   - "TransactionProcessing.Shared.IntegrationTesting/projections/**"
   - "TransactionProcessing.Shared.Tests/**"
   - "TransactionProcessing.Shared.EventStore.Tests/**"
