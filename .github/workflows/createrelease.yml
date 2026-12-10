@@ -38,10 +38,10 @@ jobs:
         
     - name: Build Nuget Packages
       run: |
-        dotnet pack "src/TransactionProcessing.UnionResults/TransactionProcessing.UnionResults.csproj" /p:PackageVersion=${{ steps.get_version.outputs.VERSION }} --output Nugets
+        dotnet pack "TransactionProcessing.UnionResults/TransactionProcessing.UnionResults.csproj" /p:PackageVersion=${{ steps.get_version.outputs.VERSION }} --output Nugets
         dotnet nuget push Nugets/TransactionProcessing.UnionResults.${{ steps.get_version.outputs.VERSION }}.nupkg --api-key ${{ secrets.PRIVATEFEED_APIKEY }} --source ${{ secrets.PRIVATEFEED_URL }}
 
-        dotnet pack "src/TransactionProcessing.UnionResults.AspNetCore/TransactionProcessing.UnionResults.AspNetCore.csproj" /p:PackageVersion=${{ steps.get_version.outputs.VERSION }} --output Nugets
+        dotnet pack "TransactionProcessing.UnionResults.AspNetCore/TransactionProcessing.UnionResults.AspNetCore.csproj" /p:PackageVersion=${{ steps.get_version.outputs.VERSION }} --output Nugets
         dotnet nuget push Nugets/TransactionProcessing.UnionResults.AspNetCore.${{ steps.get_version.outputs.VERSION }}.nupkg --api-key ${{ secrets.PRIVATEFEED_APIKEY }} --source ${{ secrets.PRIVATEFEED_URL }}
 
         dotnet pack "TransactionProcessing.Shared.Logger/TransactionProcessing.Shared.Logger.csproj" /p:PackageVersion=${{ steps.get_version.outputs.VERSION }} --output Nugets
