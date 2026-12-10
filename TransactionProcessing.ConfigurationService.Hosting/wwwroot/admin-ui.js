@@ -152,8 +152,11 @@
     const mergeObjects = (lower, higher) => {
         const result = Object.assign(Object.create(null), lower);
         for (const [key, value] of Object.entries(higher || {})) {
-            result[key] = value && typeof value === "object" && !Array.isArray(value) && result[key] && typeof result[key] === "object" && !Array.isArray(result[key])
-                ? mergeObjects(result[key], value)
+            const existingKey = Object.keys(result).find(candidate => candidate.toLowerCase() === key.toLowerCase());
+            const targetKey = existingKey ?? key;
+            const currentValue = result[targetKey];
+            result[targetKey] = value && typeof value === "object" && !Array.isArray(value) && currentValue && typeof currentValue === "object" && !Array.isArray(currentValue)
+                ? mergeObjects(currentValue, value)
                 : value;
         }
         return result;

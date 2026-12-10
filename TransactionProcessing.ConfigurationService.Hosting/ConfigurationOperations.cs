@@ -28,7 +28,7 @@ public sealed class ConfigurationOperations(ConfigurationServiceDbContext databa
         await database.SaveChangesAsync(cancellationToken);
 
         List<ConfigurationLayer> sharedLayers = await database.Layers
-            .Where(layer => layer.Scope == LayerScope.Shared && layer.Enabled)
+            .Where(layer => layer.Scope == LayerScope.Shared)
             .OrderBy(layer => layer.SortOrder)
             .ThenBy(layer => layer.Name)
             .ToListAsync(cancellationToken);
