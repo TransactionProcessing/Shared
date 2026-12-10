@@ -46,12 +46,6 @@
     });
 })();
 (() => {
-    const reviewMode = document.querySelector(".app-frame")?.dataset.reviewMode === "true";
-    const freshStartMode = document.querySelector(".app-frame")?.dataset.freshStart === "true";
-    const reviewNote = document.querySelector("[data-review-only]");
-    if (reviewNote && reviewMode) reviewNote.hidden = false;
-    const resetReviewButton = document.getElementById("reset-review-data");
-    if (resetReviewButton && !reviewMode) resetReviewButton.hidden = true;
     const notify = message => {
         const node = document.getElementById("toast");
         if (!node) return;
@@ -74,13 +68,6 @@
         return response.status === 204 ? null : response.json();
     };
     const esc = value => String(value ?? "").replace(/[&<>"']/g, ch => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[ch]));
-    const safeRecord = value => {
-        const result = Object.create(null);
-        if (value && typeof value === "object" && !Array.isArray(value)) {
-            for (const key of Object.keys(value)) result[key] = value[key];
-        }
-        return result;
-    };
     const parseAppSettingsJson = source => {
         let output = "", inString = false, escaped = false;
         for (let index = 0; index < source.length; index++) {
@@ -134,21 +121,11 @@
         }
         return JSON.parse(normalized);
     };
-    if(!reviewMode){api("/api/v1/admin/me").then(result=>{
+    api("/api/v1/admin/me").then(result=>{
         const name=String(result.user||"Operator"),initials=name.split(/\s+/).slice(0,2).map(part=>part.charAt(0).toUpperCase()).join("");
         const label=document.getElementById("operator-name"),avatar=document.getElementById("operator-avatar"),topAvatar=document.getElementById("top-operator-avatar");
         if(label)label.textContent=name;if(avatar)avatar.textContent=initials;if(topAvatar)topAvatar.textContent=initials;
-    }).catch(()=>{});}
-    const reviewStorageKey = "configuration-service-review-state-" + (freshStartMode ? "fresh" : "sample");
-    const defaultReviewServices = freshStartMode ? [] : [{serviceId:"TransactionProcessor",displayName:"Transaction Processor",enabled:true},{serviceId:"FileProcessor",displayName:"File Processor",enabled:true}];
-    const defaultReviewLayers = freshStartMode ? [] : [{id:"sample-shared",name:"Shared defaults",scope:"shared",enabled:true,jsonDocument:JSON.stringify({Logging:{LogLevel:{Default:"Information"}},Features:{RetryEnabled:true}})}];
-    const readReviewState = () => {
-        try {
-            const state = JSON.parse(localStorage.getItem(reviewStorageKey)) || {};
-            return { services: Array.isArray(state.services) ? state.services : defaultReviewServices, sharedLayers: Array.isArray(state.sharedLayers) ? state.sharedLayers : defaultReviewLayers, serviceLayers: safeRecord(state.serviceLayers), configurations: safeRecord(state.configurations), published: safeRecord(state.published), revisions: safeRecord(state.revisions), revisionHistory: safeRecord(state.revisionHistory), audit: Array.isArray(state.audit) ? state.audit : [], keys: Array.isArray(state.keys) ? state.keys : [] };
-        } catch { return { services: defaultReviewServices, sharedLayers: defaultReviewLayers, serviceLayers: safeRecord(), configurations: safeRecord(), published: safeRecord(), revisions: safeRecord(), revisionHistory: safeRecord(), audit: [], keys: [] }; }
-    };
-    const writeReviewState = state => localStorage.setItem(reviewStorageKey, JSON.stringify(state));
+    }).catch(()=>{});
     const mergeObjects = (lower, higher) => {
         const result = Object.assign(Object.create(null), lower);
         for (const [key, value] of Object.entries(higher || {})) {
@@ -175,20 +152,7 @@
         const discardButton = document.getElementById("config-discard");
         const layerList = document.getElementById("config-layer-list");
         const runtimeEnvironment = document.querySelector(".app-frame")?.dataset.runtimeEnvironment || "Current";
-        let services = [], serviceLayers = [], assignedLayers = [], selectedLayer = null, loadedText = "{}", loadedEffectiveText = "{}", currentService = "", isDirty = false, hasPublishableDraft = false;
-        const ensureReviewServiceLayers = serviceId => {
-            const state = readReviewState();
-            if (Array.isArray(state.serviceLayers[serviceId]) && state.serviceLayers[serviceId].length) return state;
-            let base = {};
-            if (serviceId === "TransactionProcessor" && !freshStartMode) base = {Processor:{QueueName:"transactions",MaxBatchSize:250},Features:{RetryEnabled:true}};
-            if (state.configurations[serviceId]) base = mergeObjects(base, JSON.parse(state.configurations[serviceId]));
-            state.serviceLayers[serviceId] = [
-                {id:serviceId + "-base",name:"Base",scope:"service",serviceId,environmentName:"instance",enabled:true,jsonDocument:JSON.stringify(base,null,2)},
-                {id:serviceId + "-environment",name:"Environment",scope:"service",serviceId,environmentName:"instance",enabled:true,jsonDocument:"{}"}
-            ];
-            writeReviewState(state);
-            return state;
-        };
+        let services = [], serviceLayers = [], assignedLayers = [], selectedLayer = null, loadedText = "{}", currentService = "", isDirty = false, hasPublishableDraft = false;
         const effectiveConfiguration = () => {
             let result = {};
             for (const layer of [...assignedLayers].sort((left,right) => left.order - right.order)) {
@@ -223,29 +187,18 @@
             previewButton.disabled = !currentService;
         };
         const showEmpty = () => {
-            configurationPage.innerHTML = '<div class="page-heading"><div><div class="eyebrow">SERVICE CONFIGURATION</div><h1>No services configured yet</h1><p>Add a service to create its base and environment configuration layers.</p></div></div><section class="panel fresh-start-card"><div><div class="fresh-start-number">1</div><h2>Add a service</h2><p>Each service starts with appsettings.json and an environment override layer.</p><a class="btn primary" href="/Services">Open service catalog →</a></div></section>';
+            configurationPage.innerHTML = '<div class="page-heading"><div><div class="eyebrow">SERVICE CONFIGURATION</div><h1>No services configured</h1><p>Add a service before editing its configuration layers.</p></div><a class="btn primary" href="/Services">Manage services →</a></div><section class="panel empty-state"><strong>No services yet</strong><p>Create a service to get started.</p></section>';
         };
         const renderConfiguration = async serviceId => {
             currentService = serviceId;
             try {
-                let result, rawLayers;
-                if (reviewMode) {
-                    const state = ensureReviewServiceLayers(serviceId);
-                    serviceLayers = state.serviceLayers[serviceId];
-                    rawLayers = state.sharedLayers.filter(item => item.enabled).map((layer,index) => ({...layer,order:index}))
-                        .concat(serviceLayers.map((layer,index) => ({...layer,order:state.sharedLayers.filter(item=>item.enabled).length+index})));
-                    result = {publishedRevision:state.revisions[serviceId] || null,layers:rawLayers.map(layer=>({id:layer.id,name:layer.name,scope:layer.scope,order:layer.order}))};
-                    const published = state.published[serviceId];
-                    if (published) result.publishedRevision = published.revision;
-                } else {
-                    result = await api("/api/v1/admin/services/" + encodeURIComponent(serviceId) + "/configuration");
-                    const allLayers = await api("/api/v1/admin/layers");
-                    rawLayers = result.layers.map(summary => {
-                        const layer = allLayers.find(item => item.id === summary.id);
-                        return layer ? {...layer,order:summary.order} : {...summary,jsonDocument:"{}",enabled:true};
-                    });
-                    serviceLayers = rawLayers.filter(layer => layer.scope === "service");
-                }
+                const result = await api("/api/v1/admin/services/" + encodeURIComponent(serviceId) + "/configuration");
+                const allLayers = await api("/api/v1/admin/layers");
+                const rawLayers = result.layers.map(summary => {
+                    const layer = allLayers.find(item => item.id === summary.id);
+                    return layer ? {...layer,order:summary.order} : {...summary,jsonDocument:"{}",enabled:true};
+                });
+                serviceLayers = rawLayers.filter(layer => layer.scope === "service");
                 assignedLayers = rawLayers;
                 serviceLayers = serviceLayers.sort((left,right)=>left.order-right.order);
                 document.getElementById("config-layer-count").textContent = serviceLayers.length + " service layers";
@@ -273,7 +226,6 @@
                 }
                 loadedText = editor.value;
                 updatePreview();
-                loadedEffectiveText = JSON.stringify(effectiveConfiguration(), null, 2);
                 hasPublishableDraft = serviceLayers.length > 0;
                 document.getElementById("config-revision").textContent = result.publishedRevision ? "Published r" + result.publishedRevision : "Not published";
                 document.getElementById("config-revision").className = "status-chip " + (result.publishedRevision ? "healthy" : "draft");
@@ -289,11 +241,11 @@
         };
         const loadConfiguration = async () => {
             try {
-                services = reviewMode ? readReviewState().services : await api("/api/v1/admin/services");
+                services = await api("/api/v1/admin/services");
                 services = services.filter(item => item.enabled);
                 if (!services.length) { showEmpty(); return; }
                 picker.innerHTML = services.map(item => '<option value="' + esc(item.serviceId) + '">' + esc(item.displayName) + ' (' + esc(item.serviceId) + ')</option>').join("");
-                    const previous = new URLSearchParams(location.search).get("service") || sessionStorage.getItem("configuration-selected-service");
+                const previous = new URLSearchParams(location.search).get("service") || sessionStorage.getItem("configuration-selected-service");
                 const selected = services.some(item => item.serviceId === previous) ? previous : services[0].serviceId;
                 picker.value = selected;
                 await renderConfiguration(selected);
@@ -318,13 +270,7 @@
                 [reordered[from], reordered[to]] = [reordered[to], reordered[from]];
                 (async () => {
                     try {
-                        if (reviewMode) {
-                            const state = readReviewState();
-                            state.serviceLayers[currentService] = reordered;
-                            writeReviewState(state);
-                        } else {
-                            await api("/api/v1/admin/services/" + encodeURIComponent(currentService) + "/layers/order", {method:"PUT",body:JSON.stringify({layerIds:reordered.map(layer=>layer.id)})});
-                        }
+                        await api("/api/v1/admin/services/" + encodeURIComponent(currentService) + "/layers/order", {method:"PUT",body:JSON.stringify({layerIds:reordered.map(layer=>layer.id)})});
                         notify("Service layer order saved as a draft. Publish to apply it.");
                         await renderConfiguration(currentService);
                     } catch (error) { notify(error.message); }
@@ -350,43 +296,26 @@
             catch (error) { document.getElementById("config-error").textContent = "Invalid JSON: " + error.message; document.getElementById("config-error").hidden = false; return; }
             try {
                 const normalized = JSON.stringify(parsed, null, 2);
-                let saved;
-                if (reviewMode) {
-                    const state = readReviewState();
-                    const stored = state.serviceLayers[currentService].find(layer => layer.id === selectedLayer.id);
-                    stored.jsonDocument = normalized; selectedLayer.jsonDocument = normalized;
-                    state.audit.unshift({actor:"Review user",action:"configuration.layer.saved",target:currentService+"/"+selectedLayer.name,createdAt:new Date().toISOString()});writeReviewState(state);
-                } else saved=await api("/api/v1/admin/layers/" + selectedLayer.id, {method:"PUT",body:JSON.stringify({name:selectedLayer.name,jsonDocument:normalized,enabled:true,changeNote:"Edited " + selectedLayer.name + " service layer."})});
-                if (saved) Object.assign(selectedLayer, saved);
+                const saved = await api("/api/v1/admin/layers/" + selectedLayer.id, {method:"PUT",body:JSON.stringify({name:selectedLayer.name,jsonDocument:normalized,enabled:true,changeNote:"Edited " + selectedLayer.name + " service layer."})});
+                Object.assign(selectedLayer, saved);
                 selectedLayer.jsonDocument = normalized;
                 const assigned = assignedLayers.find(layer => layer.id === selectedLayer.id); if (assigned) assigned.jsonDocument = normalized;
-                editor.value = normalized; loadedText = normalized; loadedEffectiveText = JSON.stringify(effectiveConfiguration(), null, 2); setStatus("Layer saved · not published");
+                editor.value = normalized; loadedText = normalized; setStatus("Layer saved · not published");
                 updatePreview();
-                notify(reviewMode ? "Browser-only layer draft saved. It has not been published." : "Layer draft saved. Publish when you are ready to apply it.");
+                notify("Layer draft saved. Publish when you are ready to apply it.");
             } catch (error) { document.getElementById("config-error").textContent = error.message; document.getElementById("config-error").hidden = false; }
         });
         document.querySelector("[data-confirm-config-publish]").addEventListener("click", async event => {
             if (isDirty) { notify("Save the draft before publishing."); return; }
             try {
-                let revision;
-                if (reviewMode) {
-                    const state = readReviewState();
-                    const next = (state.revisions[currentService] || 0) + 1;
-                    state.revisions[currentService] = next; state.published[currentService] = {revision:next,jsonDocument:loadedEffectiveText};
-                    state.revisionHistory[currentService] ||= [];
-                    state.revisionHistory[currentService].unshift({revision:next,actor:"Review user",changeNote:"Published from the service configuration editor.",publishedAt:new Date().toISOString(),jsonDocument:loadedEffectiveText});
-                    state.audit.unshift({actor:"Review user",action:"configuration.published",target:currentService,createdAt:new Date().toISOString()});
-                    writeReviewState(state); revision = next;
-                } else {
-                    const published = await api("/api/v1/admin/publish",{method:"POST",body:JSON.stringify({changeNote:"Published from the configuration editor."})});
-                    revision = published.find(item => item.serviceId === currentService)?.revision;
-                }
+                const published = await api("/api/v1/admin/publish",{method:"POST",body:JSON.stringify({changeNote:"Published from the configuration editor."})});
+                const revision = published.find(item => item.serviceId === currentService)?.revision;
                 if (!revision) { notify("There is no saved configuration to publish for this service."); return; }
                 document.getElementById("config-revision").textContent = "Published r" + revision;
                 document.getElementById("config-revision").className = "status-chip healthy";
                 event.target.closest(".modal-backdrop").hidden=true;
                 setStatus("Published r" + revision);
-                notify(reviewMode ? "Sample configuration published in this browser." : "Configuration published as revision " + revision + ".");
+                notify("Configuration published as revision " + revision + ".");
             } catch (error) { notify(error.message); }
         });
         loadConfiguration();
@@ -397,21 +326,14 @@
         overviewRoot.innerHTML = '<div class="page-heading"><div><div class="eyebrow">CONFIGURATION INSTANCE</div><h1>Overview</h1><p id="overview-summary">Loading your services and recent changes…</p></div><a class="btn primary" href="/Services">Manage services →</a></div><div class="stats-grid"><article class="stat-card"><div class="stat-label">Active services</div><div class="stat-value" id="overview-services">—</div><div class="stat-meta">Registered in this instance</div></article><article class="stat-card"><div class="stat-label">Active API keys</div><div class="stat-value" id="overview-keys">—</div><div class="stat-meta">Scoped to active services</div></article><article class="stat-card"><div class="stat-label">Latest published revision</div><div class="stat-value" id="overview-revision">—</div><div class="stat-meta" id="overview-revision-service">No published configuration</div></article></div><div class="overview-grid"><section class="panel activity-panel"><div class="panel-heading"><div><h2>Recent activity</h2><p>Latest recorded operator changes</p></div><a class="text-action" href="/Audit">View audit log →</a></div><div id="overview-activity" class="activity-list"></div></section><section class="panel environment-panel"><div class="panel-heading"><div><h2>Services</h2><p>Configuration status by service</p></div><a class="text-action" href="/Services">Service catalog →</a></div><div id="overview-service-list" class="environment-list"></div></section></div>';
         const loadOverview = async () => {
             try {
-                let services, audit, revisions = [], keyCount = 0;
-                if (reviewMode) {
-                    const state = readReviewState(); services = state.services.filter(item=>item.enabled); audit = state.audit;
-                    keyCount = state.keys.filter(item=>!item.revokedAt).length;
-                    revisions = Object.entries(state.revisionHistory).flatMap(([serviceId,items])=>(items||[]).map(item=>({...item,serviceId})));
-                } else {
-                    services = (await api("/api/v1/admin/services")).filter(item=>item.enabled);
-                    audit = await api("/api/v1/admin/audit");
-                    const groups=await Promise.all(services.map(async service=>{
-                        const [keys,items]=await Promise.all([api("/api/v1/admin/services/"+encodeURIComponent(service.serviceId)+"/api-keys"),api("/api/v1/admin/services/"+encodeURIComponent(service.serviceId)+"/revisions")]);
-                        return {keys,items:items.map(item=>({...item,serviceId:service.serviceId}))};
-                    }));
-                    keyCount=groups.flatMap(group=>group.keys).filter(key=>!key.revokedAt).length;
-                    revisions=groups.flatMap(group=>group.items);
-                }
+                const services = (await api("/api/v1/admin/services")).filter(item=>item.enabled);
+                const audit = await api("/api/v1/admin/audit");
+                const groups=await Promise.all(services.map(async service=>{
+                    const [keys,items]=await Promise.all([api("/api/v1/admin/services/"+encodeURIComponent(service.serviceId)+"/api-keys"),api("/api/v1/admin/services/"+encodeURIComponent(service.serviceId)+"/revisions")]);
+                    return {keys,items:items.map(item=>({...item,serviceId:service.serviceId}))};
+                }));
+                const keyCount=groups.flatMap(group=>group.keys).filter(key=>!key.revokedAt).length;
+                const revisions=groups.flatMap(group=>group.items);
                 revisions.sort((a,b)=>new Date(b.publishedAt)-new Date(a.publishedAt));
                 const latest=revisions[0];
                 document.getElementById("overview-summary").textContent=services.length?`${services.length} active ${services.length===1?"service":"services"} in this configuration-service instance.`:"No services yet. Add one to start managing configuration.";
@@ -469,10 +391,8 @@
                 layers = result[0].filter(item => item.scope === "shared").sort((a,b)=>(a.sortOrder??0)-(b.sortOrder??0)||a.name.localeCompare(b.name));
                 services = result[1];
             } catch (error) {
-                if (!reviewMode) { notify(error.message); return; }
-                const state = readReviewState();
-                services = state.services;
-                layers = state.sharedLayers;
+                notify(error.message);
+                return;
             }
             selected = selected || layers[0] || null;
             render();
@@ -492,13 +412,7 @@
             const button = event.currentTarget;
             button.disabled = true;
             try {
-                if (reviewMode) {
-                    const state = readReviewState();
-                    state.sharedLayers = layers;
-                    writeReviewState(state);
-                } else {
-                    await api("/api/v1/admin/shared-layers/order", {method:"PUT",body:JSON.stringify({layerIds:layers.map(layer=>layer.id)})});
-                }
+                await api("/api/v1/admin/shared-layers/order", {method:"PUT",body:JSON.stringify({layerIds:layers.map(layer=>layer.id)})});
                 orderChanged = false;
                 render();
                 document.getElementById("shared-save-state").innerHTML = '<i class="green-dot"></i> Order saved · not published';
@@ -513,22 +427,11 @@
             render();
         });
         document.querySelector("[data-shared-add-layer]")?.addEventListener("click", () => {
-            if (reviewMode && !freshStartMode) { notify("Shared-layer editing is sample-only in this review mode."); return; }
             document.getElementById("shared-new-modal").hidden = false;
         });
         document.querySelector("[data-create-shared-layer]")?.addEventListener("click", async () => {
             const name = document.getElementById("new-shared-name").value.trim();
             if (!name) { notify("Enter a name for the shared layer."); return; }
-            if (reviewMode && freshStartMode) {
-                const state = readReviewState();
-                const layer = {id:"fresh-" + crypto.randomUUID(),name,scope:"shared",enabled:true,jsonDocument:"{}"};
-                state.sharedLayers.push(layer); writeReviewState(state);
-                document.getElementById("shared-new-modal").hidden = true;
-                document.getElementById("new-shared-name").value = "";
-                layers = state.sharedLayers; selected = layer; render();
-                notify("Sample shared layer created in this browser.");
-                return;
-            }
             try {
                 const layer = await api("/api/v1/admin/layers", {method:"POST",body:JSON.stringify({name,scope:"shared",serviceId:null,environmentName:null,jsonDocument:"{}",changeNote:"Created in shared configuration UI."})});
                 document.getElementById("shared-new-modal").hidden = true;
@@ -544,17 +447,6 @@
             let parsed;
             try { parsed = parseAppSettingsJson(json.value); if (!parsed || Array.isArray(parsed) || typeof parsed !== "object") throw new Error("The root value must be a JSON object."); }
             catch (error) { notify("Configuration JSON: " + error.message); return; }
-            if (reviewMode && freshStartMode) {
-                selected.jsonDocument = JSON.stringify(parsed);
-                const state = readReviewState();
-                const savedLayer = state.sharedLayers.find(item => item.id === selected.id);
-                if (savedLayer) savedLayer.jsonDocument = selected.jsonDocument;
-                writeReviewState(state);
-                document.getElementById("shared-save-state").innerHTML = '<i class="green-dot"></i> Draft saved · not published';
-                notify("Sample shared draft saved in this browser.");
-                return;
-            }
-            if (reviewMode) { notify("Draft changes are sample-only in review mode."); return; }
             try {
                 const updated = await api("/api/v1/admin/layers/" + selected.id, {method:"PUT",body:JSON.stringify({name:selected.name,jsonDocument:JSON.stringify(parsed),enabled:selected.enabled,changeNote:"Edited in shared configuration UI."})});
                 Object.assign(selected,updated); selected.jsonDocument = JSON.stringify(parsed); json.dataset.layerId = selected.id;
@@ -565,14 +457,6 @@
         document.getElementById("shared-disable")?.addEventListener("click", async () => {
             if (!selected) return;
             const enabled = !selected.enabled;
-            if (reviewMode && freshStartMode) {
-                selected.enabled = enabled;
-                const state = readReviewState();
-                const savedLayer = state.sharedLayers.find(item => item.id === selected.id);
-                if (savedLayer) savedLayer.enabled = enabled;
-                writeReviewState(state); render(); notify("Sample layer status changed in this browser."); return;
-            }
-            if (reviewMode) { selected.enabled = enabled; render(); notify("Sample layer status changed in review mode."); return; }
             try {
                 const updated = await api("/api/v1/admin/layers/" + selected.id, {method:"PUT",body:JSON.stringify({name:selected.name,jsonDocument:selected.jsonDocument,enabled,changeNote:enabled?"Shared layer restored.":"Shared layer logically removed."})});
                 Object.assign(selected,updated); render();
@@ -581,7 +465,6 @@
             } catch (error) { notify(error.message); }
         });
         document.querySelector("[data-publish-shared]")?.addEventListener("click", async () => {
-            if (reviewMode) { document.getElementById("publish-modal").hidden = true; notify("Publish is sample-only in review mode."); return; }
             try {
                 await api("/api/v1/admin/publish",{method:"POST",body:JSON.stringify({changeNote:"Published shared configuration changes."})});
                 document.getElementById("publish-modal").hidden = true;
@@ -603,10 +486,7 @@
         };
         const load = async () => {
             try { services = await api("/api/v1/admin/services"); }
-            catch (error) {
-                if (!reviewMode) { notify(error.message); return; }
-                services = readReviewState().services;
-            }
+            catch (error) { notify(error.message); return; }
             render();
         };
         document.getElementById("service-state-filter").addEventListener("change", render);
@@ -614,19 +494,6 @@
             const serviceId = document.getElementById("new-service-id").value.trim();
             const displayName = document.getElementById("new-service-name").value.trim();
             if (!serviceId || !displayName) { notify("Enter both a service ID and display name."); return; }
-            if (reviewMode) {
-                const state = readReviewState();
-                if (state.services.some(item => item.serviceId.toLowerCase() === serviceId.toLowerCase())) { notify("A service with this ID already exists."); return; }
-                state.services.push({serviceId,displayName,enabled:true,createdAt:new Date().toISOString()});
-                state.audit.unshift({actor:"Review user",action:"service.created",target:serviceId,createdAt:new Date().toISOString()});
-                writeReviewState(state);
-                document.getElementById("add-service-modal").hidden = true;
-                document.getElementById("new-service-id").value = "";
-                document.getElementById("new-service-name").value = "";
-                await load();
-                notify("Sample service added. It is stored only in this browser.");
-                return;
-            }
             try {
                 await api("/api/v1/admin/services",{method:"POST",body:JSON.stringify({serviceId,displayName})});
                 document.getElementById("add-service-modal").hidden = true;
@@ -639,15 +506,6 @@
             const restore = event.target.closest("[data-restore-service]");
             const id = remove?.dataset.removeService || restore?.dataset.restoreService;
             if (!id) return;
-            if (reviewMode) {
-                const state = readReviewState();
-                const service = state.services.find(item => item.serviceId === id);
-                if (service) service.enabled = Boolean(restore);
-                writeReviewState(state);
-                await load();
-                notify(restore ? id + " restored in this browser." : id + " removed in this browser.");
-                return;
-            }
             if (remove && !confirm("Remove " + id + "? Runtime access stops; settings and history are retained.")) return;
             try {
                 await api("/api/v1/admin/services/" + encodeURIComponent(id) + (restore ? "/restore" : ""),{method:restore?"POST":"DELETE"});
@@ -671,7 +529,7 @@
         };
         const load=async()=>{
             try{
-                entries=reviewMode?readReviewState().audit:await api("/api/v1/admin/audit");
+                entries=await api("/api/v1/admin/audit");
                 const actions=[...new Set(entries.map(item=>item.action))].sort(),actors=[...new Set(entries.map(item=>item.actor))].sort();
                 document.getElementById("audit-action-filter").innerHTML='<option value="">All actions</option>'+actions.map(item=>'<option value="'+esc(item)+'">'+esc(actionLabel(item))+'</option>').join("");
                 document.getElementById("audit-actor-filter").innerHTML='<option value="">All operators</option>'+actors.map(item=>'<option value="'+esc(item)+'">'+esc(item)+'</option>').join("");
@@ -717,7 +575,7 @@
         };
         const load=async()=>{
             try{
-                services=(reviewMode?readReviewState().services:await api("/api/v1/admin/services")).filter(item=>item.enabled);
+                services=(await api("/api/v1/admin/services")).filter(item=>item.enabled);
                 if(!services.length){servicePicker.innerHTML='<option value="">No services yet</option>';servicePicker.disabled=true;revisions=[];render();return;}
                 servicePicker.disabled=false;servicePicker.innerHTML=services.map(item=>'<option value="'+esc(item.serviceId)+'">'+esc(item.displayName)+' ('+esc(item.serviceId)+')</option>').join("");
                 const requested=new URLSearchParams(location.search).get("service");if(services.some(item=>item.serviceId===requested))servicePicker.value=requested;
@@ -725,8 +583,7 @@
             }catch(error){list.innerHTML='<div class="empty-state"><strong>Could not load revision history</strong><p>'+esc(error.message)+'</p></div>';}
         };
         const loadRevisions=async()=>{
-            if(reviewMode)revisions=readReviewState().revisionHistory[servicePicker.value]||[];
-            else revisions=await api("/api/v1/admin/services/"+encodeURIComponent(servicePicker.value)+"/revisions");
+            revisions=await api("/api/v1/admin/services/"+encodeURIComponent(servicePicker.value)+"/revisions");
             revisions=[...revisions].sort((a,b)=>b.revision-a.revision);render();
         };
         servicePicker.addEventListener("change",loadRevisions);
@@ -736,7 +593,6 @@
             if(from===to){output.textContent="Choose two different revisions.";output.hidden=false;return;}
             try{
                 const getJson=async revision=>{
-                    if(reviewMode)return JSON.parse(revisions.find(item=>item.revision===revision).jsonDocument||"{}");
                     const value=await api("/api/v1/admin/services/"+encodeURIComponent(servicePicker.value)+"/revisions/"+revision+"/configuration");
                     return typeof value==="string"?JSON.parse(value):value;
                 };
@@ -751,8 +607,7 @@
             const revision=Number(button.dataset.restoreRevision);
             if(!confirm(`Restore r${revision}? This immediately publishes it as a new revision.`))return;
             try{
-                if(reviewMode){const state=readReviewState(),history=state.revisionHistory[servicePicker.value]||[],source=history.find(item=>item.revision===revision);if(!source)return;const next=(history[0]?.revision||0)+1;const restored={...source,revision:next,actor:"Review user",changeNote:`Restored from r${revision}`,publishedAt:new Date().toISOString()};history.unshift(restored);state.revisionHistory[servicePicker.value]=history;state.revisions[servicePicker.value]=next;state.published[servicePicker.value]={revision:next,jsonDocument:source.jsonDocument};state.audit.unshift({actor:"Review user",action:"configuration.restored",target:servicePicker.value+"/r"+revision,createdAt:restored.publishedAt});writeReviewState(state);}
-                else await api("/api/v1/admin/services/"+encodeURIComponent(servicePicker.value)+"/revisions/"+revision+"/restore",{method:"POST",body:JSON.stringify({changeNote:`Restored from r${revision} in revision history.`})});
+                await api("/api/v1/admin/services/"+encodeURIComponent(servicePicker.value)+"/revisions/"+revision+"/restore",{method:"POST",body:JSON.stringify({changeNote:`Restored from r${revision} in revision history.`})});
                 await loadRevisions();notify(`Revision r${revision} restored as a new published snapshot.`);
             }catch(error){notify(error.message);}
         });
@@ -775,7 +630,7 @@
         let keys = [];
         const load = async () => {
             try {
-                const services = reviewMode ? readReviewState().services : await api("/api/v1/admin/services");
+                const services = await api("/api/v1/admin/services");
                 const activeServices = services.filter(item => item.enabled);
                 servicePicker.innerHTML = activeServices.length ? activeServices.map(item => '<option value="' + esc(item.serviceId) + '">' + esc(item.displayName) + ' (' + esc(item.serviceId) + ')</option>').join("") : '<option value="">Add a service first</option>';
                 servicePicker.disabled = activeServices.length === 0;
@@ -783,8 +638,7 @@
                 const current = serviceFilter.value;
                 serviceFilter.innerHTML = '<option value="">All services</option>' + services.map(item => '<option value="' + esc(item.serviceId) + '">' + esc(item.displayName) + '</option>').join("");
                 serviceFilter.value = current;
-                if (reviewMode) keys = readReviewState().keys;
-                else keys = (await Promise.all(services.map(async item => (await api("/api/v1/admin/services/" + encodeURIComponent(item.serviceId) + "/api-keys")).map(key=>({...key,serviceId:item.serviceId}))))).flat();
+                keys = (await Promise.all(services.map(async item => (await api("/api/v1/admin/services/" + encodeURIComponent(item.serviceId) + "/api-keys")).map(key=>({...key,serviceId:item.serviceId}))))).flat();
                 render(keys);
             } catch (error) { rows.innerHTML = '<tr><td colspan="5" class="table-empty">' + esc(error.message) + '</td></tr>'; }
         };
@@ -794,15 +648,8 @@
             const serviceId=servicePicker.value, name=document.getElementById("new-key-name").value.trim(), error=document.getElementById("key-create-error");
             if(!serviceId||!name){error.textContent="Choose a service and enter a key name.";error.hidden=false;return;}
             try{
-                let secret;
-                if(reviewMode){
-                    const state=readReviewState(), bytes=crypto.getRandomValues(new Uint8Array(8));
-                    secret="review-only-"+Array.from(bytes,byte=>byte.toString(16).padStart(2,"0")).join("");
-                    const createdAt=new Date().toISOString();state.keys.push({id:crypto.randomUUID(),serviceId,name,createdAt,revokedAt:null});state.audit.unshift({actor:"Review user",action:"api-key.created",target:serviceId+"/"+name,createdAt});writeReviewState(state);
-                }else{
-                    const result=await api("/api/v1/admin/services/"+encodeURIComponent(serviceId)+"/api-keys",{method:"POST",body:JSON.stringify({name})});
-                    secret=result.apiKey;
-                }
+                const result=await api("/api/v1/admin/services/"+encodeURIComponent(serviceId)+"/api-keys",{method:"POST",body:JSON.stringify({name})});
+                const secret=result.apiKey;
                 document.getElementById("key-modal").hidden=true;
                 document.getElementById("new-key-name").value="";
                 document.getElementById("one-time-key-value").textContent=secret;
@@ -814,8 +661,7 @@
             const button=event.target.closest("[data-revoke-key]");if(!button)return;
             const key=keys.find(item=>item.id===button.dataset.revokeKey);if(!key||!confirm("Revoke this key? Any application using it will lose access immediately."))return;
             try{
-                if(reviewMode){const state=readReviewState(),record=state.keys.find(item=>item.id===key.id);if(record){record.revokedAt=new Date().toISOString();state.audit.unshift({actor:"Review user",action:"api-key.revoked",target:record.serviceId+"/"+record.name,createdAt:record.revokedAt});}writeReviewState(state);}
-                else await api("/api/v1/admin/api-keys/"+encodeURIComponent(key.id),{method:"DELETE"});
+                await api("/api/v1/admin/api-keys/"+encodeURIComponent(key.id),{method:"DELETE"});
                 await load();notify("API key revoked.");
             }catch(error){notify(error.message);}
         });
