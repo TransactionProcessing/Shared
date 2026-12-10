@@ -1,0 +1,15 @@
+.service-config-impact{margin:0 0 18px}
+.config-header-actions{display:flex;align-items:center;gap:9px}
+.service-config-layout{align-items:start}
+.service-config-layout .shared-layers-panel{position:sticky;top:76px}
+.service-config-layout .shared-editor-panel{min-width:0}
+.service-config-layout .shared-editor-actions{padding-top:16px;border-top:1px solid #e8edf3}
+.effective-config-modal{width:min(920px,calc(100vw - 40px));max-height:calc(100vh - 40px);display:flex;flex-direction:column;padding:28px}
+.effective-config-modal .eyebrow{font-size:11px;color:#6480b3}
+.effective-config-modal h2{font-size:22px;margin:4px 36px 5px 0}
+.effective-config-modal>p{font-size:13px;line-height:1.55;margin:0 0 12px;max-width:760px}
+.effective-config-status{flex:none;margin:0 0 9px;color:#167b5a;font-size:12px;line-height:1.45}
+.effective-config-status.preview-invalid{color:#a83229}
+.effective-config-json{min-height:260px;max-height:min(62vh,680px);overflow:auto;margin:0;padding:16px;border:1px solid #dce4ee;border-radius:8px;background:#f8fafd;color:#23344c;font:13px/1.65 Consolas,monospace;white-space:pre-wrap;overflow-wrap:anywhere}
+.effective-config-modal .modal-actions{flex:none}
+@media(max-width:620px){.config-header-actions{align-items:stretch;flex-direction:column}.effective-config-modal{width:calc(100vw - 24px);max-height:calc(100vh - 24px);padding:22px 16px}.effective-config-json{font-size:11px;padding:12px}}

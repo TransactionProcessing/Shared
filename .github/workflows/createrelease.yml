@@ -67,3 +67,125 @@ jobs:
 
         dotnet pack "TransactionProcessing.CertificateDefaults/TransactionProcessing.CertificateDefaults.csproj" /p:PackageVersion=${{ steps.get_version.outputs.VERSION }} --output Nugets
         dotnet nuget push Nugets/TransactionProcessing.CertificateDefaults.${{ steps.get_version.outputs.VERSION }}.nupkg --api-key ${{ secrets.PRIVATEFEED_APIKEY }} --source ${{ secrets.PRIVATEFEED_URL }}
+    
+    - name: Publish API
+      if: ${{ github.event.release.prerelease == false }} 
+      run: dotnet publish "TransactionProcessing.ConfigurationService.Hosting/TransactionProcessing.ConfigurationService.Hosting.csproj" 
+              --configuration Release --output publishOutput -r win-x64 
+              --self-contained false
+              -p:Version=${{ steps.get_version.outputs.VERSION }}
+              -p:AssemblyVersion=${{ steps.get_version.outputs.VERSION }}
+              -p:FileVersion=${{ steps.get_version.outputs.VERSION }}
+              -p:InformationalVersion=${{ steps.get_version.outputs.VERSION }}
+
+    - name: Build Release Package
+      run: |
+        cd /home/runner/work/TransactionProcessing.ConfigurationService.Hosting/TransactionProcessing.ConfigurationService.Hosting/publishOutput
+        zip -r ../configurationservice.zip ./*
+
+    - name: Upload the artifact
+      uses: actions/upload-artifact@v4.4.0
+      with:
+        name: configurationservice
+        path: configurationservice.zip
+
+  deploydevelopment:
+    runs-on: developmentserver
+    needs: build
+    environment: development
+    name: "Deploy to Development"
+    
+    steps:
+      - name: Download the artifact
+        uses: actions/download-artifact@v4.1.8
+        with:
+          name: configurationservice
+      
+      - name: Remove existing  Windows service
+        run: |
+          $serviceName = "Transaction Processing - Configuration Service"
+          # Check if the service exists
+          if (Get-Service -Name $serviceName -ErrorAction SilentlyContinue) {
+            Stop-Service -Name $serviceName
+            sc.exe delete $serviceName
+          }
+
+      - name: Unzip the files
+        run: |
+          Expand-Archive -Path configurationservice.zip -DestinationPath "C:\txnproc\transactionprocessing\configurationservice" -Force
+      
+      - name: Install as a Windows service
+        run: |
+          $serviceName = "Transaction Processing - Configuration Service"
+          $servicePath = "C:\txnproc\transactionprocessing\configurationservice\TransactionProcessing.ConfigurationService.Hosting.exe"
+                   
+          New-Service -Name $serviceName -BinaryPathName $servicePath -Description "Transaction Processing - Configuration Service" -DisplayName "Transaction Processing - Configuration Service" -StartupType Automatic
+          Start-Service -Name $serviceName  
+  
+  deploystaging:
+    runs-on: stagingserver
+    needs: [build, deploydevelopment]
+    environment: staging
+    name: "Deploy to Staging"
+    
+    steps:
+      - name: Download the artifact
+        uses: actions/download-artifact@v4.1.8
+        with:
+          name: configurationservice
+      
+      - name: Remove existing  Windows service
+        run: |
+          $serviceName = "Transaction Processing - Configuration Service"
+          # Check if the service exists
+          if (Get-Service -Name $serviceName -ErrorAction SilentlyContinue) {
+            Stop-Service -Name $serviceName
+            sc.exe delete $serviceName
+          }
+
+      - name: Unzip the files
+        run: |
+          Expand-Archive -Path configurationservice.zip -DestinationPath "C:\txnproc\transactionprocessing\configurationservice" -Force
+      
+      - name: Install as a Windows service
+        run: |
+          $serviceName = "Transaction Processing - Configuration Service"
+          $servicePath = "C:\txnproc\transactionprocessing\configurationservice\TransactionProcessing.ConfigurationService.Hosting.exe"
+                   
+          New-Service -Name $serviceName -BinaryPathName $servicePath -Description "Transaction Processing - Configuration Service" -DisplayName "Transaction Processing - Configuration Service" -StartupType Automatic
+          Start-Service -Name $serviceName  
+
+  deployproduction:
+    runs-on: productionserver
+    needs: [build, deploystaging]
+    environment: production
+    name: "Deploy to Production"
+
+    steps:
+      - name: Download the artifact
+        uses: actions/download-artifact@v4.1.8
+        with:
+          name: configurationservice
+      
+      - name: Remove existing  Windows service
+        run: |
+          $serviceName = "Transaction Processing - Configuration Service"
+          # Check if the service exists
+          if (Get-Service -Name $serviceName -ErrorAction SilentlyContinue) {
+            Stop-Service -Name $serviceName
+            sc.exe delete $serviceName
+          }
+
+      - name: Unzip the files
+        run: |
+          Expand-Archive -Path configurationservice.zip -DestinationPath "C:\txnproc\transactionprocessing\configurationservice" -Force
+      
+      - name: Install as a Windows service
+        run: |
+          $serviceName = "Transaction Processing - Configuration Service"
+          $servicePath = "C:\txnproc\transactionprocessing\configurationservice\TransactionProcessing.ConfigurationService.Hosting.exe"
+                   
+          New-Service -Name $serviceName -BinaryPathName $servicePath -Description "Transaction Processing - Configuration Service" -DisplayName "Transaction Processing - Configuration Service" -StartupType Automatic
+          Start-Service -Name $serviceName  
+
+

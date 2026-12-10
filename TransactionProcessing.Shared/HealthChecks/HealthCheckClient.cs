@@ -43,7 +43,7 @@ public class HealthCheckClient : IHealthCheckClient
     }
 
     protected virtual async Task<Result<String>> HandleResponse(HttpResponseMessage responseMessage,
-                                                        CancellationToken cancellationToken)
+                                                                CancellationToken cancellationToken)
     {
         String content = await responseMessage.Content.ReadAsStringAsync(cancellationToken);
         if (responseMessage.IsSuccessStatusCode) {

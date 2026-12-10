@@ -17,6 +17,7 @@
     <ProjectReference Include="..\TransactionProcessing.Shared.DomainDrivenDesign\TransactionProcessing.Shared.DomainDrivenDesign.csproj" />
     <ProjectReference Include="..\TransactionProcessing.Shared.EventStore\TransactionProcessing.Shared.EventStore.csproj" />
     <ProjectReference Include="..\TransactionProcessing.Shared.IntegrationTesting\TransactionProcessing.Shared.IntegrationTesting.csproj" />
+    <ProjectReference Include="..\TransactionProcessing.UnionResults\TransactionProcessing.UnionResults.csproj" />
   </ItemGroup>
 
 </Project>

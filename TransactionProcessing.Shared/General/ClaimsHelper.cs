@@ -6,7 +6,6 @@ using System;
 using System.Diagnostics.CodeAnalysis;
 using System.Linq;
 using System.Security.Claims;
-using Exceptions;
 
 [ExcludeFromCodeCoverage]
 public static class ClaimsHelper

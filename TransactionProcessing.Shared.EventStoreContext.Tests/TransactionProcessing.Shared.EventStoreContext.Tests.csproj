@@ -23,8 +23,8 @@
 
 	<ItemGroup>
 		<ProjectReference Include="..\TransactionProcessing.Shared.EventStore\TransactionProcessing.Shared.EventStore.csproj" />
-		<ProjectReference Include="..\src\TransactionProcessing.UnionResults\TransactionProcessing.UnionResults.csproj" />
 		<ProjectReference Include="..\TransactionProcessing.Shared.IntegrationTesting\TransactionProcessing.Shared.IntegrationTesting.csproj" />
+		<ProjectReference Include="..\TransactionProcessing.UnionResults\TransactionProcessing.UnionResults.csproj" />
 	</ItemGroup>
 
 	<ItemGroup>

@@ -68,6 +68,34 @@ jobs:
             --coverlet-exclude-by-attribute CompilerGeneratedAttribute \
             --coverlet-exclude-by-attribute ExcludeFromCodeCoverageAttribute
 
+        dotnet test "TransactionProcessing.ApiDefaults.Tests/TransactionProcessing.ApiDefaults.Tests.csproj" \
+            --results-directory "coverage/TransactionProcessing.ApiDefaults.Tests" \
+            --coverlet --coverlet-output-format lcov --coverlet-file-prefix TransactionProcessing.ApiDefaults.Tests \
+            --coverlet-exclude "[xunit*]*" \
+            --coverlet-exclude-by-attribute Obsolete \
+            --coverlet-exclude-by-attribute GeneratedCodeAttribute \
+            --coverlet-exclude-by-attribute CompilerGeneratedAttribute \
+            --coverlet-exclude-by-attribute ExcludeFromCodeCoverageAttribute
+
+        dotnet test "TransactionProcessing.ConfigurationService.Tests/TransactionProcessing.ConfigurationService.Tests.csproj" \
+            --results-directory "coverage/TransactionProcessing.ConfigurationService.Tests" \
+            --coverlet --coverlet-output-format lcov --coverlet-file-prefix TransactionProcessing.ConfigurationService.Tests \
+            --coverlet-exclude "[xunit*]*" \
+            --coverlet-exclude-by-attribute Obsolete \
+            --coverlet-exclude-by-attribute GeneratedCodeAttribute \
+            --coverlet-exclude-by-attribute CompilerGeneratedAttribute \
+            --coverlet-exclude-by-attribute ExcludeFromCodeCoverageAttribute
+        
+        dotnet test "TransactionProcessing.CertificateDefaults.Tests/TransactionProcessing.CertificateDefaults.Tests.csproj" \
+            --results-directory "coverage/TransactionProcessing.CertificateDefaults.Tests" \
+            --coverlet --coverlet-output-format lcov --coverlet-file-prefix TransactionProcessing.CertificateDefaults.Tests \
+            --coverlet-exclude "[xunit*]*" \
+            --coverlet-exclude-by-attribute Obsolete \
+            --coverlet-exclude-by-attribute GeneratedCodeAttribute \
+            --coverlet-exclude-by-attribute CompilerGeneratedAttribute \
+            --coverlet-exclude-by-attribute ExcludeFromCodeCoverageAttribute
+
+
     - name: Inspect coverage reports
       run: |
         echo "Files produced under coverage/:"

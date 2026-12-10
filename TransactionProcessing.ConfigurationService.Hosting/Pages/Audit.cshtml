@@ -1,0 +1,7 @@
+@page
+@{ ViewData["Title"]="Audit log"; ViewData["ActivePage"]="Audit log"; }
+<div class="audit-page">
+    <div class="page-heading"><div><div class="eyebrow">SECURITY &amp; TRACEABILITY</div><h1>Audit log</h1><p>Review configuration, access, and service changes recorded for this instance.</p></div><button id="export-audit" class="btn secondary" type="button">↓ Export CSV</button></div>
+    <section class="panel audit-summary"><div><span class="summary-icon blue">≡</span><div><strong>Operator activity</strong><p>Configuration values and API secrets are excluded from audit entries.</p></div></div><span id="audit-result-count" class="status-chip">Loading…</span></section>
+    <section class="panel data-panel"><div class="data-toolbar audit-filters"><label>Action<select id="audit-action-filter"><option value="">All actions</option></select></label><label>Operator<select id="audit-actor-filter"><option value="">All operators</option></select></label><label>Search<input id="audit-search" type="search" placeholder="Filter target…"/></label><button id="clear-audit-filters" class="text-action" type="button">Clear filters</button></div><div class="table-wrap"><table><thead><tr><th>Action</th><th>Operator</th><th>Target</th><th>Date &amp; time</th></tr></thead><tbody id="audit-rows"><tr><td colspan="4">Loading activity…</td></tr></tbody></table></div></section>
+</div>

@@ -13,6 +13,7 @@
   <ItemGroup>
     <ProjectReference Include="..\TransactionProcessing.Shared.Logger\TransactionProcessing.Shared.Logger.csproj" PrivateAssets="All" />
     <ProjectReference Include="..\src\TransactionProcessing.UnionResults\TransactionProcessing.UnionResults.csproj" />
+    <ProjectReference Include="..\TransactionProcessing.UnionResults\TransactionProcessing.UnionResults.csproj" />
   </ItemGroup>
 
 	<Target Name="IncludeP2PAssets">

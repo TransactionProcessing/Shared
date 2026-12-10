@@ -1,6 +1,7 @@
 ﻿namespace TransactionProcessing.Shared.Tests;
 
 using System;
+using System.Collections.Generic;
 using System.Linq;
 using Extensions;
 using Microsoft.Extensions.Configuration;
@@ -19,7 +20,7 @@ public partial class SharedTests
     [Fact]
     public void ConfigurationRootExtensions_LogConfiguration_ConfigurationIsLogged()
     {
-        IConfigurationBuilder builder = new ConfigurationBuilder().AddInMemoryCollection(TestHelpers.DefaultAppSettings).AddEnvironmentVariables();
+        IConfigurationBuilder builder = new ConfigurationBuilder().AddInMemoryCollection(TestHelpers.DefaultAppSettings);
 
         IConfigurationRoot configuration = builder.Build();
 
@@ -31,7 +32,22 @@ public partial class SharedTests
         String[] loggedEntries = this.FilterLogEntries(testLogger);
         Int32 expectedCount = TestHelpers.DefaultAppSettings.Count; // 5 headers
         loggedEntries.Length.ShouldBe(expectedCount, String.Join(Environment.NewLine, loggedEntries.ToArray()));
-        loggedEntries.Count(l => l.Contains("No Value")).ShouldBe(1);
+    }
+
+    [Fact]
+    public void ConfigurationRootExtensions_LogConfiguration_RedactsAllValues()
+    {
+        const String secret = "sensitive-sentinel-value";
+        IConfigurationRoot configuration = new ConfigurationBuilder()
+            .AddInMemoryCollection(new Dictionary<String, String> { ["Payments:ApiKey"] = secret })
+            .Build();
+        TestLogger testLogger = new();
+
+        configuration.LogConfiguration(testLogger.LogInformation);
+
+        String[] entries = testLogger.GetLogEntries().ToArray();
+        entries.ShouldNotContain(entry => entry.Contains(secret, StringComparison.Ordinal));
+        entries.ShouldContain(entry => entry.Contains("[REDACTED]", StringComparison.Ordinal));
     }
 
     private string[] FilterLogEntries(TestLogger testLogger)
