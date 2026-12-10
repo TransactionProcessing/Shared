@@ -111,6 +111,35 @@ public sealed class ConfigurationOperations(ConfigurationServiceDbContext databa
             .Include(item => item.Layer)
             .Where(item => item.ServiceId == serviceId && item.EnvironmentName == InstanceScope)
             .ToListAsync(cancellationToken);
+        (ConfigurationLayer? baseLayer, ConfigurationLayer? environmentLayer, List<ConfigurationLayer> legacyLayers) = GetServiceLayerSet(assignments);
+        if (baseLayer is not null && environmentLayer is not null && legacyLayers.Count == 0)
+        {
+            if (transaction is not null)
+            {
+                await transaction.CommitAsync(cancellationToken);
+            }
+
+            return;
+        }
+
+        baseLayer = EnsureBaseLayer(serviceId, baseLayer, legacyLayers);
+        environmentLayer = EnsureEnvironmentLayer(serviceId, environmentLayer);
+
+        baseLayer.SortOrder = 0;
+        environmentLayer.SortOrder = 1;
+        await ReplaceServiceLayerAssignmentsAsync(serviceId, assignments, baseLayer, environmentLayer, legacyLayers, cancellationToken);
+
+        Audit(actor, "service.layers.initialized", serviceId, "Initialized base and environment configuration layers.");
+        await database.SaveChangesAsync(cancellationToken);
+        if (transaction is not null)
+        {
+            await transaction.CommitAsync(cancellationToken);
+        }
+    }
+
+    private static (ConfigurationLayer? BaseLayer, ConfigurationLayer? EnvironmentLayer, List<ConfigurationLayer> LegacyLayers) GetServiceLayerSet(
+        IEnumerable<LayerAssignment> assignments)
+    {
         List<ConfigurationLayer> serviceLayers = assignments
             .Where(item => item.Layer?.Scope == LayerScope.Service)
             .Select(item => item.Layer!)
@@ -122,16 +151,11 @@ public sealed class ConfigurationOperations(ConfigurationServiceDbContext databa
         List<ConfigurationLayer> legacyLayers = serviceLayers
             .Where(layer => layer != baseLayer && layer != environmentLayer)
             .ToList();
-        if (baseLayer is not null && environmentLayer is not null && legacyLayers.Count == 0)
-        {
-            if (transaction is not null)
-            {
-                await transaction.CommitAsync(cancellationToken);
-            }
+        return (baseLayer, environmentLayer, legacyLayers);
+    }
 
-            return;
-        }
-
+    private ConfigurationLayer EnsureBaseLayer(string serviceId, ConfigurationLayer? baseLayer, List<ConfigurationLayer> legacyLayers)
+    {
         if (baseLayer is null)
         {
             string baseJson = ConfigurationJsonMerger.Merge(legacyLayers
@@ -154,6 +178,11 @@ public sealed class ConfigurationOperations(ConfigurationServiceDbContext databa
                 [baseLayer.JsonDocument, .. legacyLayers.Where(layer => layer.Enabled).Select(layer => layer.JsonDocument)]);
         }
 
+        return baseLayer;
+    }
+
+    private ConfigurationLayer EnsureEnvironmentLayer(string serviceId, ConfigurationLayer? environmentLayer)
+    {
         if (environmentLayer is null)
         {
             environmentLayer = new ConfigurationLayer
@@ -168,21 +197,28 @@ public sealed class ConfigurationOperations(ConfigurationServiceDbContext databa
             database.Layers.Add(environmentLayer);
         }
 
-        baseLayer.SortOrder = 0;
-        environmentLayer.SortOrder = 1;
+        return environmentLayer;
+    }
 
+    private async Task ReplaceServiceLayerAssignmentsAsync(
+        string serviceId,
+        List<LayerAssignment> assignments,
+        ConfigurationLayer baseLayer,
+        ConfigurationLayer environmentLayer,
+        List<ConfigurationLayer> legacyLayers,
+        CancellationToken cancellationToken)
+    {
         foreach (ConfigurationLayer legacyLayer in legacyLayers)
         {
             legacyLayer.Enabled = false;
         }
 
-        List<LayerAssignment> retainedAssignments = assignments
+        List<LayerAssignment> orderedAssignments = assignments
             .Where(item => item.Layer?.Scope != LayerScope.Service)
             .ToList();
         database.LayerAssignments.RemoveRange(assignments);
         await database.SaveChangesAsync(cancellationToken);
 
-        List<LayerAssignment> orderedAssignments = retainedAssignments.ToList();
         orderedAssignments.Add(new LayerAssignment
         {
             ServiceId = serviceId,
@@ -196,12 +232,7 @@ public sealed class ConfigurationOperations(ConfigurationServiceDbContext databa
             LayerId = environmentLayer.Id
         });
         database.LayerAssignments.AddRange(orderedAssignments);
-        Audit(actor, "service.layers.initialized", serviceId, "Initialized base and environment configuration layers.");
         await database.SaveChangesAsync(cancellationToken);
-        if (transaction is not null)
-        {
-            await transaction.CommitAsync(cancellationToken);
-        }
     }
 
     public async Task<ConfigurationLayer> AddLayerAsync(LayerInput input, string actor, CancellationToken cancellationToken)
