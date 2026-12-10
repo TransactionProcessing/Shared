@@ -30,13 +30,17 @@ public static class ConfigurationJsonMerger
     {
         foreach ((string key, JsonNode? nextValue) in incoming)
         {
-            if (target[key] is JsonObject currentObject && nextValue is JsonObject nextObject)
+            string? matchingKey = target.Select(property => property.Key)
+                .FirstOrDefault(existingKey => string.Equals(existingKey, key, StringComparison.OrdinalIgnoreCase));
+            string targetKey = matchingKey ?? key;
+
+            if (matchingKey is not null && target[targetKey] is JsonObject currentObject && nextValue is JsonObject nextObject)
             {
                 MergeInto(currentObject, nextObject);
             }
             else
             {
-                target[key] = nextValue?.DeepClone();
+                target[targetKey] = nextValue?.DeepClone();
             }
         }
     }

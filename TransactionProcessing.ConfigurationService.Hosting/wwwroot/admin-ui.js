@@ -74,6 +74,13 @@
         return response.status === 204 ? null : response.json();
     };
     const esc = value => String(value ?? "").replace(/[&<>"']/g, ch => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[ch]));
+    const safeRecord = value => {
+        const result = Object.create(null);
+        if (value && typeof value === "object" && !Array.isArray(value)) {
+            for (const key of Object.keys(value)) result[key] = value[key];
+        }
+        return result;
+    };
     const parseAppSettingsJson = source => {
         let output = "", inString = false, escaped = false;
         for (let index = 0; index < source.length; index++) {
@@ -138,12 +145,12 @@
     const readReviewState = () => {
         try {
             const state = JSON.parse(localStorage.getItem(reviewStorageKey)) || {};
-            return { services: Array.isArray(state.services) ? state.services : defaultReviewServices, imports: Array.isArray(state.imports) ? state.imports : [], sharedLayers: Array.isArray(state.sharedLayers) ? state.sharedLayers : defaultReviewLayers, serviceLayers: state.serviceLayers || {}, configurations: state.configurations || {}, published: state.published || {}, revisions: state.revisions || {}, revisionHistory: state.revisionHistory || {}, audit: Array.isArray(state.audit) ? state.audit : [], keys: Array.isArray(state.keys) ? state.keys : [] };
-        } catch { return { services: defaultReviewServices, imports: [], sharedLayers: defaultReviewLayers, serviceLayers: {}, configurations: {}, published: {}, revisions: {}, revisionHistory: {}, audit: [], keys: [] }; }
+            return { services: Array.isArray(state.services) ? state.services : defaultReviewServices, imports: Array.isArray(state.imports) ? state.imports : [], sharedLayers: Array.isArray(state.sharedLayers) ? state.sharedLayers : defaultReviewLayers, serviceLayers: safeRecord(state.serviceLayers), configurations: safeRecord(state.configurations), published: safeRecord(state.published), revisions: safeRecord(state.revisions), revisionHistory: safeRecord(state.revisionHistory), audit: Array.isArray(state.audit) ? state.audit : [], keys: Array.isArray(state.keys) ? state.keys : [] };
+        } catch { return { services: defaultReviewServices, imports: [], sharedLayers: defaultReviewLayers, serviceLayers: safeRecord(), configurations: safeRecord(), published: safeRecord(), revisions: safeRecord(), revisionHistory: safeRecord(), audit: [], keys: [] }; }
     };
     const writeReviewState = state => localStorage.setItem(reviewStorageKey, JSON.stringify(state));
     const mergeObjects = (lower, higher) => {
-        const result = {...lower};
+        const result = Object.assign(Object.create(null), lower);
         for (const [key, value] of Object.entries(higher || {})) {
             result[key] = value && typeof value === "object" && !Array.isArray(value) && result[key] && typeof result[key] === "object" && !Array.isArray(result[key])
                 ? mergeObjects(result[key], value)
@@ -684,7 +691,7 @@
     if (revisionsPage) {
         const servicePicker=document.getElementById("revision-service"), list=document.getElementById("revision-list");
         let services=[], revisions=[];
-        const flatten=(value,prefix="",result={})=>{
+        const flatten=(value,prefix="",result=Object.create(null))=>{
             for(const [key,item] of Object.entries(value||{})){
                 const path=prefix?prefix+":"+key:key;
                 if(item&&typeof item==="object"&&!Array.isArray(item))flatten(item,path,result);else result[path]=Array.isArray(item)?JSON.stringify(item):String(item);

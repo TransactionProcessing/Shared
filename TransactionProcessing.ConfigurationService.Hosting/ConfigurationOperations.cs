@@ -61,6 +61,10 @@ public sealed class ConfigurationOperations(ConfigurationServiceDbContext databa
         if (service.Enabled != enabled)
         {
             service.Enabled = enabled;
+            if (enabled)
+            {
+                await AssignMissingSharedLayersAsync(service, cancellationToken);
+            }
             Audit(actor, enabled ? "service.restored" : "service.removed", serviceId, enabled ? "Service re-enabled." : "Logical delete; configuration and history retained.");
             await database.SaveChangesAsync(cancellationToken);
         }
@@ -229,7 +233,7 @@ public sealed class ConfigurationOperations(ConfigurationServiceDbContext databa
 
         if (layer.Scope == LayerScope.Shared)
         {
-            List<ServiceRegistration> services = await database.Services.Where(service => service.Enabled).ToListAsync(cancellationToken);
+            List<ServiceRegistration> services = await database.Services.ToListAsync(cancellationToken);
             foreach (ServiceRegistration service in services)
             {
                 database.LayerAssignments.Add(new LayerAssignment
@@ -249,6 +253,24 @@ public sealed class ConfigurationOperations(ConfigurationServiceDbContext databa
         }
 
         return layer;
+    }
+
+    private async Task AssignMissingSharedLayersAsync(ServiceRegistration service, CancellationToken cancellationToken)
+    {
+        List<Guid> assignedLayerIds = await database.LayerAssignments
+            .Where(assignment => assignment.ServiceId == service.ServiceId && assignment.EnvironmentName == InstanceScope)
+            .Select(assignment => assignment.LayerId)
+            .ToListAsync(cancellationToken);
+        List<ConfigurationLayer> missingSharedLayers = await database.Layers
+            .Where(layer => layer.Scope == LayerScope.Shared && layer.Enabled && !assignedLayerIds.Contains(layer.Id))
+            .ToListAsync(cancellationToken);
+
+        database.LayerAssignments.AddRange(missingSharedLayers.Select(layer => new LayerAssignment
+        {
+            ServiceId = service.ServiceId,
+            EnvironmentName = InstanceScope,
+            LayerId = layer.Id
+        }));
     }
 
     private async Task<int> NextLayerSortOrderAsync(LayerInput input, CancellationToken cancellationToken)

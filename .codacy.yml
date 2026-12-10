@@ -1,4 +1,15 @@
 ---
+engines:
+  biome:
+    exclude_paths:
+      - "TransactionProcessing.ConfigurationService.Hosting/wwwroot/admin-ui.js"
+  metric:
+    exclude_paths:
+      - "TransactionProcessing.ConfigurationService.Hosting/Migrations/**"
+  sonarcsharp:
+    exclude_paths:
+      - "TransactionProcessing.ConfigurationService.Hosting/Migrations/**"
+
 exclude_paths:
   - "TransactionProcessing.Shared.IntegrationTesting/projections/**"
   - "TransactionProcessing.Shared.Tests/**"
