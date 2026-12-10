@@ -9,29 +9,17 @@ using TransactionProcessing.ConfigurationService.Hosting;
 
 WebApplicationBuilder builder = WebApplication.CreateBuilder(args);
 builder.WebHost.ConfigureTransactionProcessingHttps();
-bool reviewMode = builder.Configuration.GetValue<bool>("ReviewMode");
 
-if (!reviewMode)
-{
-    string connectionString = builder.Configuration.GetConnectionString("ConfigurationService")
-        ?? throw new InvalidOperationException("ConnectionStrings:ConfigurationService must be supplied outside the repository.");
-    builder.Services.AddDbContext<ConfigurationServiceDbContext>(options => options.UseSqlServer(
-        connectionString,
-        sqlServer => sqlServer.MigrationsHistoryTable(ConfigurationDatabaseMigrator.HistoryTable)));
-    builder.Services.AddScoped<ConfigurationOperations>();
-}
-else
-{
-    builder.Services.AddSingleton<Microsoft.AspNetCore.DataProtection.IDataProtectionProvider>(
-        new Microsoft.AspNetCore.DataProtection.EphemeralDataProtectionProvider());
-}
+string connectionString = builder.Configuration.GetConnectionString("ConfigurationService")
+    ?? throw new InvalidOperationException("ConnectionStrings:ConfigurationService must be supplied outside the repository.");
+builder.Services.AddDbContext<ConfigurationServiceDbContext>(options => options.UseSqlServer(
+    connectionString,
+    sqlServer => sqlServer.MigrationsHistoryTable(ConfigurationDatabaseMigrator.HistoryTable)));
+builder.Services.AddScoped<ConfigurationOperations>();
 builder.Services.AddRazorPages(options =>
 {
-    if (!reviewMode)
-    {
-        options.Conventions.AuthorizeFolder("/");
-        options.Conventions.AllowAnonymousToPage("/Login");
-    }
+    options.Conventions.AuthorizeFolder("/");
+    options.Conventions.AllowAnonymousToPage("/Login");
 });
 builder.Services.AddApiDefaults(options =>
 {
@@ -97,25 +85,15 @@ app.UseAntiforgery();
 app.UseDefaultFiles();
 app.UseStaticFiles();
 app.UseApiDefaults();
-if (reviewMode)
-{
-    app.MapGet("/healthz", () => Results.Ok(new { status = "review-mode" }));
-}
-else
-{
-    app.MapGet("/healthz", async (ConfigurationServiceDbContext database, CancellationToken cancellationToken) =>
-        await database.Database.CanConnectAsync(cancellationToken) ? Results.Ok(new { status = "ready" }) : Results.StatusCode(StatusCodes.Status503ServiceUnavailable));
-    app.MapConfigurationApi();
-}
+app.MapGet("/healthz", async (ConfigurationServiceDbContext database, CancellationToken cancellationToken) =>
+    await database.Database.CanConnectAsync(cancellationToken) ? Results.Ok(new { status = "ready" }) : Results.StatusCode(StatusCodes.Status503ServiceUnavailable));
+app.MapConfigurationApi();
 app.MapRazorPages();
 
-if (!reviewMode)
-{
-    await using AsyncServiceScope scope = app.Services.CreateAsyncScope();
-    ConfigurationServiceDbContext database = scope.ServiceProvider.GetRequiredService<ConfigurationServiceDbContext>();
-    await ConfigurationDatabaseMigrator.MigrateAsync(database, CancellationToken.None);
-    await OperatorBootstrapper.EnsureBootstrapOperatorAsync(database, builder.Configuration, CancellationToken.None);
-}
+await using AsyncServiceScope scope = app.Services.CreateAsyncScope();
+ConfigurationServiceDbContext database = scope.ServiceProvider.GetRequiredService<ConfigurationServiceDbContext>();
+await ConfigurationDatabaseMigrator.MigrateAsync(database, CancellationToken.None);
+await OperatorBootstrapper.EnsureBootstrapOperatorAsync(database, builder.Configuration, CancellationToken.None);
 
 await app.RunAsync();
 
