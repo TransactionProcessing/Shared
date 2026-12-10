@@ -4,9 +4,11 @@ using System.Text.Json;
 using System.Text.Json.Serialization;
 using System.Threading.RateLimiting;
 using TransactionProcessing.ApiDefaults;
+using TransactionProcessing.CertificateDefaults;
 using TransactionProcessing.ConfigurationService.Hosting;
 
 WebApplicationBuilder builder = WebApplication.CreateBuilder(args);
+builder.WebHost.ConfigureTransactionProcessingHttps();
 bool reviewMode = builder.Configuration.GetValue<bool>("ReviewMode");
 
 if (!reviewMode)
