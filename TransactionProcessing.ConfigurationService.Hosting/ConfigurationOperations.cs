@@ -463,99 +463,6 @@ public sealed class ConfigurationOperations(ConfigurationServiceDbContext databa
         return restored;
     }
 
-    public async Task<SeedImportResult> ImportSeedAsync(SeedBundle bundle, string actor, CancellationToken cancellationToken)
-    {
-        ValidateSeed(bundle);
-        if (await database.SeedImports.AnyAsync(seed => seed.SeedId == bundle.SeedId, cancellationToken))
-        {
-            return new SeedImportResult(true, Array.Empty<SeededApiKey>());
-        }
-
-        await using IDbContextTransaction? transaction = database.Database.IsRelational()
-            ? await database.Database.BeginTransactionAsync(cancellationToken)
-            : null;
-
-        List<SeededApiKey> createdKeys = [];
-        foreach (SeedService serviceSeed in bundle.Services)
-        {
-            ServiceRegistration? service = await database.Services.SingleOrDefaultAsync(item => item.ServiceId == serviceSeed.ServiceId, cancellationToken);
-            if (service is null)
-            {
-                service = new ServiceRegistration { ServiceId = serviceSeed.ServiceId, DisplayName = serviceSeed.DisplayName };
-                database.Services.Add(service);
-            }
-
-            if (await database.LayerAssignments.AnyAsync(item => item.ServiceId == serviceSeed.ServiceId && item.EnvironmentName == InstanceScope, cancellationToken)
-                || await database.PublishedConfigurations.AnyAsync(item => item.ServiceId == serviceSeed.ServiceId && item.EnvironmentName == InstanceScope, cancellationToken))
-            {
-                throw new ConfigurationOperationException($"Service '{serviceSeed.ServiceId}' already has configuration in this instance '{InstanceScope}'.", StatusCodes.Status409Conflict);
-            }
-
-            List<LayerAssignment> serviceAssignments = [];
-            foreach (SeedLayer layerSeed in serviceSeed.Layers.OrderBy(item => item.Order))
-            {
-                LayerInput layerInput = new(layerSeed.Name, layerSeed.Scope, serviceSeed.ServiceId, InstanceScope, layerSeed.JsonDocument, null);
-                ValidateLayerInput(layerInput);
-                string? layerService = layerSeed.Scope == LayerScope.Service ? serviceSeed.ServiceId : null;
-                string? layerEnvironment = layerSeed.Scope is LayerScope.Instance or LayerScope.Service ? InstanceScope : null;
-                ConfigurationLayer? layer = database.Layers.Local.FirstOrDefault(candidate => candidate.Scope == layerSeed.Scope
-                    && candidate.Name == layerSeed.Name && candidate.ServiceId == layerService && candidate.EnvironmentName == layerEnvironment)
-                    ?? await database.Layers.SingleOrDefaultAsync(candidate => candidate.Scope == layerSeed.Scope
-                        && candidate.Name == layerSeed.Name && candidate.ServiceId == layerService && candidate.EnvironmentName == layerEnvironment, cancellationToken);
-                if (layer is null)
-                {
-                    layer = new ConfigurationLayer
-                    {
-                        Name = layerSeed.Name,
-                        Scope = layerSeed.Scope,
-                        ServiceId = layerService,
-                        EnvironmentName = layerEnvironment,
-                        JsonDocument = NormalizeJson(layerSeed.JsonDocument),
-                        SortOrder = layerSeed.Order
-                    };
-                    database.Layers.Add(layer);
-                }
-
-                serviceAssignments.Add(new LayerAssignment
-                {
-                    ServiceId = serviceSeed.ServiceId,
-                    EnvironmentName = InstanceScope,
-                    LayerId = layer.Id
-                });
-            }
-
-            database.LayerAssignments.AddRange(serviceAssignments);
-            string apiKey = string.IsNullOrWhiteSpace(serviceSeed.ApiKey) ? ApiKeyHasher.Generate() : serviceSeed.ApiKey;
-            database.ApiKeys.Add(new RuntimeApiKey
-            {
-                ServiceId = serviceSeed.ServiceId,
-                EnvironmentName = InstanceScope,
-                Name = "bootstrap",
-                Hash = ApiKeyHasher.Hash(apiKey)
-            });
-            createdKeys.Add(new SeededApiKey(serviceSeed.ServiceId, apiKey));
-        }
-
-        database.SeedImports.Add(new SeedImport { SeedId = bundle.SeedId, Actor = actor });
-        Audit(actor, "seed.imported", bundle.SeedId, bundle.ChangeNote);
-        await database.SaveChangesAsync(cancellationToken);
-
-        foreach (SeedService serviceSeed in bundle.Services)
-        {
-            await EnsureServiceLayersAsync(serviceSeed.ServiceId, actor, cancellationToken);
-        }
-
-        await PublishEnvironmentCoreAsync(InstanceScope, actor, $"Initial seed: {bundle.SeedId}", cancellationToken);
-
-        await database.SaveChangesAsync(cancellationToken);
-        if (transaction is not null)
-        {
-            await transaction.CommitAsync(cancellationToken);
-        }
-
-        return new SeedImportResult(false, createdKeys);
-    }
-
     private async Task<List<PublishedConfiguration>> PublishEnvironmentCoreAsync(string environmentName, string actor, string? changeNote, CancellationToken cancellationToken)
     {
         List<ServiceRegistration> services = await database.Services.Where(service => service.Enabled).OrderBy(service => service.ServiceId).ToListAsync(cancellationToken);
@@ -627,36 +534,6 @@ public sealed class ConfigurationOperations(ConfigurationServiceDbContext databa
         Target = target,
         ChangeNote = note
     });
-
-    private static void ValidateSeed(SeedBundle bundle)
-    {
-        RequireText(bundle.SeedId, nameof(bundle.SeedId), 120);
-        if (bundle.Services is null || bundle.Services.Count == 0)
-        {
-            throw new ConfigurationOperationException("A seed bundle must contain at least one service.", StatusCodes.Status400BadRequest);
-        }
-
-        if (bundle.Services.Select(service => service.ServiceId).Distinct(StringComparer.OrdinalIgnoreCase).Count() != bundle.Services.Count)
-        {
-            throw new ConfigurationOperationException("A seed bundle cannot repeat a service within one configuration-service instance.", StatusCodes.Status400BadRequest);
-        }
-
-        foreach (SeedService service in bundle.Services)
-        {
-            RequireText(service.ServiceId, nameof(service.ServiceId), 120);
-            RequireText(service.DisplayName, nameof(service.DisplayName), 200);
-            if (service.Layers is null || service.Layers.Count == 0)
-            {
-                throw new ConfigurationOperationException($"Service '{service.ServiceId}' must include at least one layer.", StatusCodes.Status400BadRequest);
-            }
-
-            if (service.Layers.Select(layer => (layer.Name, layer.Scope)).Distinct().Count() != service.Layers.Count
-                || service.Layers.Select(layer => layer.Order).Distinct().Count() != service.Layers.Count)
-            {
-                throw new ConfigurationOperationException($"Service '{service.ServiceId}' has duplicate layer names or order values.", StatusCodes.Status400BadRequest);
-            }
-        }
-    }
 
     private static void ValidateLayerInput(LayerInput input)
     {
@@ -734,12 +611,6 @@ public sealed record LayerUpdateInput(string? Name, string JsonDocument, bool En
 public sealed record LayerAssignmentInput(Guid LayerId, bool Enabled = true);
 public sealed record ServiceLayerSummary(Guid Id, string Name, string Scope, int Order);
 public sealed record ServiceConfigurationDraft(string ServiceId, string JsonDocument, int? PublishedRevision, DateTimeOffset? PublishedAt, IReadOnlyList<ServiceLayerSummary> Layers);
-public sealed record SeedLayer(string Name, LayerScope Scope, string JsonDocument, int Order);
-public sealed record SeedService(string ServiceId, string DisplayName, IReadOnlyList<SeedLayer> Layers, string? ApiKey = null);
-public sealed record SeedBundle(string SeedId, IReadOnlyList<SeedService> Services, string? ChangeNote = null);
-public sealed record SeededApiKey(string ServiceId, string ApiKey);
-public sealed record SeedImportResult(bool AlreadyImported, IReadOnlyList<SeededApiKey> CreatedApiKeys);
-
 public sealed class ConfigurationOperationException(string message, int statusCode, Exception? innerException = null) : Exception(message, innerException)
 {
     public int StatusCode { get; } = statusCode;

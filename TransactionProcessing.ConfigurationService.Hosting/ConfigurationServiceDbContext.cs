@@ -12,7 +12,6 @@ public sealed class ConfigurationServiceDbContext(DbContextOptions<Configuration
     public DbSet<RuntimeApiKey> ApiKeys => Set<RuntimeApiKey>();
     public DbSet<OperatorAccount> OperatorAccounts => Set<OperatorAccount>();
     public DbSet<ConfigurationAuditEntry> AuditEntries => Set<ConfigurationAuditEntry>();
-    public DbSet<SeedImport> SeedImports => Set<SeedImport>();
 
     protected override void OnModelCreating(ModelBuilder modelBuilder)
     {
@@ -62,9 +61,6 @@ public sealed class ConfigurationServiceDbContext(DbContextOptions<Configuration
         modelBuilder.Entity<ConfigurationAuditEntry>().Property(entry => entry.Target).HasMaxLength(240);
         modelBuilder.Entity<ConfigurationAuditEntry>().Property(entry => entry.ChangeNote).HasMaxLength(500);
 
-        modelBuilder.Entity<SeedImport>().HasKey(seed => seed.SeedId);
-        modelBuilder.Entity<SeedImport>().Property(seed => seed.SeedId).HasMaxLength(120);
-        modelBuilder.Entity<SeedImport>().Property(seed => seed.Actor).HasMaxLength(120);
     }
 }
 
@@ -155,11 +151,4 @@ public sealed class ConfigurationAuditEntry
     public required string Target { get; set; }
     public string? ChangeNote { get; set; }
     public DateTimeOffset CreatedAt { get; set; } = DateTimeOffset.UtcNow;
-}
-
-public sealed class SeedImport
-{
-    public required string SeedId { get; set; }
-    public required string Actor { get; set; }
-    public DateTimeOffset ImportedAt { get; set; } = DateTimeOffset.UtcNow;
 }

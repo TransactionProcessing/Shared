@@ -42,34 +42,6 @@ public sealed class ConfigurationDomainTests
     }
 
     [Fact]
-    public async Task SeedImport_PublishesInitialSnapshotAndIsIdempotent()
-    {
-        DbContextOptions<ConfigurationServiceDbContext> options = new DbContextOptionsBuilder<ConfigurationServiceDbContext>()
-            .UseInMemoryDatabase(Guid.NewGuid().ToString())
-            .Options;
-        await using ConfigurationServiceDbContext database = new(options);
-        ConfigurationOperations operations = new(database);
-        SeedBundle seed = new("initial", [new SeedService("payments", "Payments", [
-            new SeedLayer("base", LayerScope.Shared, "{\"Root\":{\"A\":1,\"B\":2}}", 5),
-            new SeedLayer("environment", LayerScope.Instance, "{\"Root\":{\"B\":3}}", 10),
-            new SeedLayer("service", LayerScope.Service, "{\"Root\":{\"C\":4}}", 0)
-        ])]);
-
-        SeedImportResult first = await operations.ImportSeedAsync(seed, "bootstrap", TestContext.Current.CancellationToken);
-        SeedImportResult second = await operations.ImportSeedAsync(seed with { ChangeNote = "ignored" }, "bootstrap", TestContext.Current.CancellationToken);
-
-        first.AlreadyImported.ShouldBeFalse();
-        first.CreatedApiKeys.Count.ShouldBe(1);
-        second.AlreadyImported.ShouldBeTrue();
-        using JsonDocument published = JsonDocument.Parse((await database.PublishedConfigurations.SingleAsync(TestContext.Current.CancellationToken)).JsonDocument);
-        JsonElement root = published.RootElement.GetProperty("Root");
-        root.GetProperty("A").GetInt32().ShouldBe(1);
-        root.GetProperty("B").GetInt32().ShouldBe(3);
-        root.GetProperty("C").GetInt32().ShouldBe(4);
-        (await database.Revisions.CountAsync(TestContext.Current.CancellationToken)).ShouldBe(1);
-    }
-
-    [Fact]
     public async Task RuntimeEndpoint_UsesScopedKeyAndSupportsEtagPolling()
     {
         string databaseName = Guid.NewGuid().ToString();
@@ -79,10 +51,25 @@ public sealed class ConfigurationDomainTests
         string runtimeKey;
         await using (ConfigurationServiceDbContext database = new(databaseOptions))
         {
-            SeedImportResult seed = await new ConfigurationOperations(database).ImportSeedAsync(new SeedBundle("test-seed", [
-                new SeedService("payments", "Payments", [new SeedLayer("defaults", LayerScope.Service, "{\"Value\":\"published\"}", 0)])
-            ]), "bootstrap", TestContext.Current.CancellationToken);
-            runtimeKey = seed.CreatedApiKeys.Single().ApiKey;
+            ConfigurationOperations operations = new(database);
+            await operations.AddServiceAsync("payments", "Payments", "operator", TestContext.Current.CancellationToken);
+            ConfigurationLayer baseLayer = await database.Layers.SingleAsync(
+                layer => layer.ServiceId == "payments" && layer.Name == "Base",
+                TestContext.Current.CancellationToken);
+            await operations.UpdateLayerAsync(baseLayer.Id,
+                new LayerUpdateInput(null, "{\"Value\":\"published\"}", true, null),
+                "operator", TestContext.Current.CancellationToken);
+            await operations.PublishEnvironmentAsync("instance", "operator", null, TestContext.Current.CancellationToken);
+
+            runtimeKey = ApiKeyHasher.Generate();
+            database.ApiKeys.Add(new RuntimeApiKey
+            {
+                ServiceId = "payments",
+                EnvironmentName = "instance",
+                Name = "test",
+                Hash = ApiKeyHasher.Hash(runtimeKey)
+            });
+            await database.SaveChangesAsync(TestContext.Current.CancellationToken);
         }
 
         WebApplicationBuilder builder = WebApplication.CreateBuilder();
@@ -127,10 +114,14 @@ public sealed class ConfigurationDomainTests
             .Options;
         await using ConfigurationServiceDbContext database = new(options);
         ConfigurationOperations operations = new(database);
-        SeedBundle seed = new("seed-revisions", [new SeedService("payments", "Payments", [
-            new SeedLayer("values", LayerScope.Service, "{\"Setting\":\"first\"}", 0)
-        ])]);
-        await operations.ImportSeedAsync(seed, "seed", TestContext.Current.CancellationToken);
+        await operations.AddServiceAsync("payments", "Payments", "operator", TestContext.Current.CancellationToken);
+        ConfigurationLayer baseLayer = await database.Layers.SingleAsync(
+            candidate => candidate.ServiceId == "payments" && candidate.Name == "Base",
+            TestContext.Current.CancellationToken);
+        await operations.UpdateLayerAsync(baseLayer.Id,
+            new LayerUpdateInput(null, "{\"Setting\":\"first\"}", true, null),
+            "operator", TestContext.Current.CancellationToken);
+        await operations.PublishEnvironmentAsync("instance", "operator", null, TestContext.Current.CancellationToken);
         ConfigurationLayer layer = await database.Layers.SingleAsync(candidate => candidate.Name == "Environment", TestContext.Current.CancellationToken);
 
         await operations.UpdateLayerAsync(layer.Id, new LayerUpdateInput(null, "{\"Setting\":\"draft\"}", true, "stage change"), "operator", TestContext.Current.CancellationToken);

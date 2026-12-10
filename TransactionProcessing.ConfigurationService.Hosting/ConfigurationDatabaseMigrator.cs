@@ -38,8 +38,7 @@ public static class ConfigurationDatabaseMigrator
                 OBJECT_ID(N'dbo.Revisions', N'U') IS NOT NULL AND
                 OBJECT_ID(N'dbo.ApiKeys', N'U') IS NOT NULL AND
                 OBJECT_ID(N'dbo.OperatorAccounts', N'U') IS NOT NULL AND
-                OBJECT_ID(N'dbo.AuditEntries', N'U') IS NOT NULL AND
-                OBJECT_ID(N'dbo.SeedImports', N'U') IS NOT NULL
+                OBJECT_ID(N'dbo.AuditEntries', N'U') IS NOT NULL
                 THEN 1 ELSE 0 END;
             DECLARE @HasSortOrder bit = CASE WHEN COL_LENGTH(N'dbo.Layers', N'SortOrder') IS NULL THEN 0 ELSE 1 END;
 

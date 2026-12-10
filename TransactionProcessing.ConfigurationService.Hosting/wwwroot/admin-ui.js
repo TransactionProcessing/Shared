@@ -145,8 +145,8 @@
     const readReviewState = () => {
         try {
             const state = JSON.parse(localStorage.getItem(reviewStorageKey)) || {};
-            return { services: Array.isArray(state.services) ? state.services : defaultReviewServices, imports: Array.isArray(state.imports) ? state.imports : [], sharedLayers: Array.isArray(state.sharedLayers) ? state.sharedLayers : defaultReviewLayers, serviceLayers: safeRecord(state.serviceLayers), configurations: safeRecord(state.configurations), published: safeRecord(state.published), revisions: safeRecord(state.revisions), revisionHistory: safeRecord(state.revisionHistory), audit: Array.isArray(state.audit) ? state.audit : [], keys: Array.isArray(state.keys) ? state.keys : [] };
-        } catch { return { services: defaultReviewServices, imports: [], sharedLayers: defaultReviewLayers, serviceLayers: safeRecord(), configurations: safeRecord(), published: safeRecord(), revisions: safeRecord(), revisionHistory: safeRecord(), audit: [], keys: [] }; }
+            return { services: Array.isArray(state.services) ? state.services : defaultReviewServices, sharedLayers: Array.isArray(state.sharedLayers) ? state.sharedLayers : defaultReviewLayers, serviceLayers: safeRecord(state.serviceLayers), configurations: safeRecord(state.configurations), published: safeRecord(state.published), revisions: safeRecord(state.revisions), revisionHistory: safeRecord(state.revisionHistory), audit: Array.isArray(state.audit) ? state.audit : [], keys: Array.isArray(state.keys) ? state.keys : [] };
+        } catch { return { services: defaultReviewServices, sharedLayers: defaultReviewLayers, serviceLayers: safeRecord(), configurations: safeRecord(), published: safeRecord(), revisions: safeRecord(), revisionHistory: safeRecord(), audit: [], keys: [] }; }
     };
     const writeReviewState = state => localStorage.setItem(reviewStorageKey, JSON.stringify(state));
     const mergeObjects = (lower, higher) => {
@@ -178,7 +178,6 @@
             if (Array.isArray(state.serviceLayers[serviceId]) && state.serviceLayers[serviceId].length) return state;
             let base = {};
             if (serviceId === "TransactionProcessor" && !freshStartMode) base = {Processor:{QueueName:"transactions",MaxBatchSize:250},Features:{RetryEnabled:true}};
-            for (const oldImport of state.imports.filter(item => item.serviceId === serviceId)) base = mergeObjects(base, JSON.parse(oldImport.jsonDocument || "{}"));
             if (state.configurations[serviceId]) base = mergeObjects(base, JSON.parse(state.configurations[serviceId]));
             state.serviceLayers[serviceId] = [
                 {id:serviceId + "-base",name:"Base",scope:"service",serviceId,environmentName:"instance",enabled:true,jsonDocument:JSON.stringify(base,null,2)},

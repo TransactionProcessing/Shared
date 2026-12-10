@@ -26,7 +26,7 @@ The initial database schema is created on first start. The bootstrap operator pa
 - `GET /api/v1/configuration/{serviceId}` returns the effective JSON with an ETag. Send `X-Configuration-Key` with a key scoped to that service within this instance. Conditional requests with `If-None-Match` return `304`.
 - `/` serves a small operator UI. Operators sign in with local accounts; the bootstrap account can create additional operators through the authenticated API.
 - The management API supports services, logical service removal and restore, shared/service layers, per-service layer ordering, one-transaction instance publishing, revision listing and restore, API-key issue/revoke, and recent audit records.
-- Seed import remains an optional deployment bootstrap API; it is not required for first start. For routine setup, create services in the UI and enter their base and environment settings directly. Draft edits require a separate publish.
+- For setup, create services in the UI and enter their base and environment settings directly. Draft edits require a separate publish.
 
 Layer documents must be JSON objects up to 1 MiB. Layers merge recursively in the configured order; arrays replace as a whole, and later `null` values override earlier values. Changes remain drafts until an operator publishes. A publish creates an effective snapshot for every configured service in this service instance.
 

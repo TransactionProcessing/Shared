@@ -16,7 +16,7 @@ partial class ConfigurationServiceDbContextModelSnapshot : ModelSnapshot
     // If you encounter a merge conflict in the line below, it means you need to
     // discard one of the migration branches and recreate its migrations on top of
     // the other branch. See https://aka.ms/efcore-docs-migrations-conflicts for more info.
-    public override string LastMigrationId => "20261208220000_RemoveLayerAssignmentOrder";
+    public override string LastMigrationId => "20261210083358_RemoveSeedImportFlow";
 
     protected override void BuildModel(ModelBuilder modelBuilder)
     {
@@ -268,25 +268,6 @@ partial class ConfigurationServiceDbContextModelSnapshot : ModelSnapshot
                     .IsUnique();
 
                 b.ToTable("ApiKeys");
-            });
-
-        modelBuilder.Entity("TransactionProcessing.ConfigurationService.Hosting.SeedImport", b =>
-            {
-                b.Property<string>("SeedId")
-                    .HasMaxLength(120)
-                    .HasColumnType("nvarchar(120)");
-
-                b.Property<string>("Actor")
-                    .IsRequired()
-                    .HasMaxLength(120)
-                    .HasColumnType("nvarchar(120)");
-
-                b.Property<DateTimeOffset>("ImportedAt")
-                    .HasColumnType("datetimeoffset");
-
-                b.HasKey("SeedId");
-
-                b.ToTable("SeedImports");
             });
 
         modelBuilder.Entity("TransactionProcessing.ConfigurationService.Hosting.ServiceRegistration", b =>

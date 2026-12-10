@@ -44,7 +44,6 @@ public static class ConfigurationApiEndpoints
         admin.MapGet("/services/{serviceId}/api-keys", ListApiKeysAsync).RequireAuthorization();
         admin.MapDelete("/api-keys/{keyId:guid}", RevokeApiKeyAsync).RequireAuthorization();
         admin.MapPost("/operators", CreateOperatorAsync).RequireAuthorization();
-        admin.MapPost("/seed", ImportSeedAsync).RequireAuthorization();
 
         return app;
     }
@@ -403,23 +402,6 @@ public static class ConfigurationApiEndpoints
         });
         await database.SaveChangesAsync(cancellationToken);
         return Results.Created($"/api/v1/admin/operators/{Uri.EscapeDataString(request.Username)}", new { username = request.Username });
-    }
-
-    private static async Task<IResult> ImportSeedAsync(
-        SeedBundle request,
-        ClaimsPrincipal user,
-        ConfigurationOperations operations,
-        CancellationToken cancellationToken)
-    {
-        try
-        {
-            SeedImportResult result = await operations.ImportSeedAsync(request, Actor(user), cancellationToken);
-            return result.AlreadyImported ? Results.Ok(result) : Results.Created($"/api/v1/admin/seed/{Uri.EscapeDataString(request.SeedId)}", result);
-        }
-        catch (ConfigurationOperationException exception)
-        {
-            return Results.Problem(exception.Message, statusCode: exception.StatusCode);
-        }
     }
 
     private static string Actor(ClaimsPrincipal user) => user.Identity?.Name ?? "unknown";
