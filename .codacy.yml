@@ -3,6 +3,9 @@ engines:
   metric:
     exclude_paths:
       - "TransactionProcessing.ConfigurationService.Hosting/Migrations/**"
+  lizard:
+    exclude_paths:
+      - "TransactionProcessing.ConfigurationService.Hosting/Migrations/**"
   sonarcsharp:
     exclude_paths:
       - "TransactionProcessing.ConfigurationService.Hosting/Migrations/**"
