@@ -18,7 +18,7 @@ jobs:
 
     - name: Get the version 
       id: get_version
-      run: echo ::set-output name=VERSION::${GITHUB_REF/refs\/tags\//}
+      run: echo "VERSION=${GITHUB_REF#refs/tags/}" >> "$GITHUB_OUTPUT"
 
     - name: Install .NET 11 SDK
       uses: actions/setup-dotnet@v4
@@ -82,17 +82,20 @@ jobs:
               -p:InformationalVersion=${{ steps.get_version.outputs.VERSION }}
 
     - name: Build Release Package
+      if: ${{ github.event.release.prerelease == false }}
       run: |
-        cd /home/runner/work/TransactionProcessing.ConfigurationService.Hosting/TransactionProcessing.ConfigurationService.Hosting/publishOutput
+        cd publishOutput
         zip -r ../configurationservice.zip ./*
 
     - name: Upload the artifact
+      if: ${{ github.event.release.prerelease == false }}
       uses: actions/upload-artifact@v4.4.0
       with:
         name: configurationservice
         path: configurationservice.zip
 
   deploydevelopment:
+    if: ${{ github.event.release.prerelease == false }}
     runs-on: developmentserver
     needs: build
     environment: development
@@ -126,6 +129,7 @@ jobs:
           Start-Service -Name $serviceName  
   
   deploystaging:
+    if: ${{ github.event.release.prerelease == false }}
     runs-on: stagingserver
     needs: [build, deploydevelopment]
     environment: staging
@@ -159,6 +163,7 @@ jobs:
           Start-Service -Name $serviceName  
 
   deployproduction:
+    if: ${{ github.event.release.prerelease == false }}
     runs-on: productionserver
     needs: [build, deploystaging]
     environment: production
