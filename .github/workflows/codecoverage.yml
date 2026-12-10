@@ -24,10 +24,10 @@ jobs:
         dotnet-version: 11.0.x
 
     - name: Restore Nuget Packages
-      run: dotnet restore TransactionProcessing.sln --source ${{ secrets.PUBLICFEEDURL }} --source ${{ secrets.PRIVATEFEED_URL }}
+      run: dotnet restore TransactionProcessing.slnx --source ${{ secrets.PUBLICFEEDURL }} --source ${{ secrets.PRIVATEFEED_URL }}
 
     - name: Build Code
-      run: dotnet build TransactionProcessing.sln --configuration Release
+      run: dotnet build TransactionProcessing.slnx --configuration Release
 
     - name: Run Unit Tests
       run: |
@@ -50,7 +50,7 @@ jobs:
             --coverlet-exclude-by-attribute CompilerGeneratedAttribute \
             --coverlet-exclude-by-attribute ExcludeFromCodeCoverageAttribute
 
-        dotnet test "tests/TransactionProcessing.UnionResults.Tests/TransactionProcessing.UnionResults.Tests.csproj" \
+        dotnet test "TransactionProcessing.UnionResults.Tests/TransactionProcessing.UnionResults.Tests.csproj" \
             --results-directory "coverage/TransactionProcessing.UnionResults.Tests" \
             --coverlet --coverlet-output-format lcov --coverlet-file-prefix TransactionProcessing.UnionResults.Tests \
             --coverlet-exclude "[xunit*]*" \
@@ -59,7 +59,7 @@ jobs:
             --coverlet-exclude-by-attribute CompilerGeneratedAttribute \
             --coverlet-exclude-by-attribute ExcludeFromCodeCoverageAttribute
 
-        dotnet test "tests/TransactionProcessing.UnionResults.AspNetCore.Tests/TransactionProcessing.UnionResults.AspNetCore.Tests.csproj" \
+        dotnet test "TransactionProcessing.UnionResults.AspNetCore.Tests/TransactionProcessing.UnionResults.AspNetCore.Tests.csproj" \
             --results-directory "coverage/TransactionProcessing.UnionResults.AspNetCore.Tests" \
             --coverlet --coverlet-output-format lcov --coverlet-file-prefix TransactionProcessing.UnionResults.AspNetCore.Tests \
             --coverlet-exclude "[xunit*]*" \
@@ -67,6 +67,34 @@ jobs:
             --coverlet-exclude-by-attribute GeneratedCodeAttribute \
             --coverlet-exclude-by-attribute CompilerGeneratedAttribute \
             --coverlet-exclude-by-attribute ExcludeFromCodeCoverageAttribute
+
+        dotnet test "TransactionProcessing.ApiDefaults.Tests/TransactionProcessing.ApiDefaults.Tests.csproj" \
+            --results-directory "coverage/TransactionProcessing.ApiDefaults.Tests" \
+            --coverlet --coverlet-output-format lcov --coverlet-file-prefix TransactionProcessing.ApiDefaults.Tests \
+            --coverlet-exclude "[xunit*]*" \
+            --coverlet-exclude-by-attribute Obsolete \
+            --coverlet-exclude-by-attribute GeneratedCodeAttribute \
+            --coverlet-exclude-by-attribute CompilerGeneratedAttribute \
+            --coverlet-exclude-by-attribute ExcludeFromCodeCoverageAttribute
+
+        dotnet test "TransactionProcessing.ConfigurationService.Tests/TransactionProcessing.ConfigurationService.Tests.csproj" \
+            --results-directory "coverage/TransactionProcessing.ConfigurationService.Tests" \
+            --coverlet --coverlet-output-format lcov --coverlet-file-prefix TransactionProcessing.ConfigurationService.Tests \
+            --coverlet-exclude "[xunit*]*" \
+            --coverlet-exclude-by-attribute Obsolete \
+            --coverlet-exclude-by-attribute GeneratedCodeAttribute \
+            --coverlet-exclude-by-attribute CompilerGeneratedAttribute \
+            --coverlet-exclude-by-attribute ExcludeFromCodeCoverageAttribute
+        
+        dotnet test "TransactionProcessing.CertificateDefaults.Tests/TransactionProcessing.CertificateDefaults.Tests.csproj" \
+            --results-directory "coverage/TransactionProcessing.CertificateDefaults.Tests" \
+            --coverlet --coverlet-output-format lcov --coverlet-file-prefix TransactionProcessing.CertificateDefaults.Tests \
+            --coverlet-exclude "[xunit*]*" \
+            --coverlet-exclude-by-attribute Obsolete \
+            --coverlet-exclude-by-attribute GeneratedCodeAttribute \
+            --coverlet-exclude-by-attribute CompilerGeneratedAttribute \
+            --coverlet-exclude-by-attribute ExcludeFromCodeCoverageAttribute
+
 
     - name: Inspect coverage reports
       run: |

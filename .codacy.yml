@@ -1,6 +1,25 @@
 ---
+engines:
+  metric:
+    exclude_paths:
+      - "TransactionProcessing.ConfigurationService.Hosting/Migrations/**"
+  lizard:
+    exclude_paths:
+      - "TransactionProcessing.ConfigurationService.Hosting/Migrations/**"
+  sonarcsharp:
+    exclude_paths:
+      - "TransactionProcessing.ConfigurationService.Hosting/Migrations/**"
+
 exclude_paths:
+  - "TransactionProcessing.ConfigurationService.Hosting/wwwroot/admin-ui.js"
+  - "TransactionProcessing.ApiDefaults.Tests/**"
+  - "TransactionProcessing.CertificateDefaults.Tests/**"
+  - "TransactionProcessing.ConfigurationService.Tests/**"
   - "TransactionProcessing.Shared.IntegrationTesting/projections/**"
+  - "TransactionProcessing.Shared.IntegrationTesting.Tests/**"
+  - "TransactionProcessing.Shared.IntegrationTesting.UnitTests/**"
   - "TransactionProcessing.Shared.Tests/**"
   - "TransactionProcessing.Shared.EventStore.Tests/**"
   - "TransactionProcessing.Shared.EventStoreContext.Tests/**"
+  - "TransactionProcessing.UnionResults.AspNetCore.Tests/**"
+  - "TransactionProcessing.UnionResults.Tests/**"

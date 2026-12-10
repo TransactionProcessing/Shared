@@ -1,6 +1,5 @@
 ﻿using System.Diagnostics;
 using KurrentDB.Client;
-using SocketIOClient;
 
 namespace Driver;
 
@@ -9,13 +8,9 @@ using System.Collections.Generic;
 using System.Net.Http;
 using System.Threading;
 using System.Threading.Tasks;
-using TransactionProcessing.Shared.DomainDrivenDesign.EventSourcing;
-using TransactionProcessing.Shared.EventStore.Aggregate;
 using TransactionProcessing.Shared.EventStore.EventHandling;
 using TransactionProcessing.Shared.EventStore.EventStore;
 using TransactionProcessing.Shared.EventStore.SubscriptionWorker;
-using TransactionProcessing.Shared.IntegrationTesting;
-using TransactionProcessing.Shared.Logger;
 
 internal class Program
 {

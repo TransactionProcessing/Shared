@@ -1,0 +1,37 @@
+<Solution>
+  <Folder Name="/samples/">
+    <Project Path="TransactionProcessing.UnionResults.SampleApi/TransactionProcessing.UnionResults.SampleApi.csproj" />
+    <Project Path="TransactionProcessing.CertificateDefaults.Sample/TransactionProcessing.CertificateDefaults.Sample.csproj" />
+  </Folder>
+  <Folder Name="/Solution Items/">
+    <File Path="Directory.Packages.props" />
+  </Folder>
+  <Folder Name="/src/">
+    <Project Path="TransactionProcessing.UnionResults.AspNetCore/TransactionProcessing.UnionResults.AspNetCore.csproj" />
+    <Project Path="TransactionProcessing.UnionResults/TransactionProcessing.UnionResults.csproj" />
+    <Project Path="TransactionProcessing.ApiDefaults/TransactionProcessing.ApiDefaults.csproj" />
+    <Project Path="TransactionProcessing.ClientProxyBase/TransactionProcessing.ClientProxyBase.csproj" />
+    <Project Path="TransactionProcessing.Shared.DomainDrivenDesign/TransactionProcessing.Shared.DomainDrivenDesign.csproj" />
+    <Project Path="TransactionProcessing.Shared.EventStore/TransactionProcessing.Shared.EventStore.csproj" />
+    <Project Path="TransactionProcessing.Shared.IntegrationTesting/TransactionProcessing.Shared.IntegrationTesting.csproj" />
+    <Project Path="TransactionProcessing.Shared.Logger/TransactionProcessing.Shared.Logger.csproj" />
+    <Project Path="TransactionProcessing.Shared/TransactionProcessing.Shared.csproj" />
+    <Project Path="TransactionProcessing.CertificateDefaults/TransactionProcessing.CertificateDefaults.csproj" />
+    <Project Path="TransactionProcessing.ConfigurationService/TransactionProcessing.ConfigurationService.csproj" />
+    <Project Path="TransactionProcessing.ConfigurationService.Hosting/TransactionProcessing.ConfigurationService.Hosting.csproj" />
+  </Folder>
+  <Folder Name="/test/">
+    <Project Path="Driver/Driver.csproj" />
+    <Project Path="TransactionProcessing.UnionResults.AspNetCore.Tests/TransactionProcessing.UnionResults.AspNetCore.Tests.csproj" />
+    <Project Path="TransactionProcessing.UnionResults.Tests/TransactionProcessing.UnionResults.Tests.csproj" />
+    <Project Path="TransactionProcessing.ApiDefaults.Tests/TransactionProcessing.ApiDefaults.Tests.csproj" />
+    <Project Path="TransactionProcessing.Shared.EventStore.Tests/TransactionProcessing.Shared.EventStore.Tests.csproj" />
+    <Project Path="TransactionProcessing.Shared.EventStoreContext.Tests/TransactionProcessing.Shared.EventStoreContext.Tests.csproj" />
+    <Project Path="TransactionProcessing.Shared.IntegrationTesting.Tests/TransactionProcessing.Shared.IntegrationTesting.Tests.csproj" />
+    <Project Path="TransactionProcessing.Shared.IntegrationTesting.UnitTests/TransactionProcessing.Shared.IntegrationTesting.UnitTests.csproj" />
+    <Project Path="TransactionProcessing.Shared.Tests/TransactionProcessing.Shared.Tests.csproj" />
+    <Project Path="TransactionProcessing.CertificateDefaults.Tests/TransactionProcessing.CertificateDefaults.Tests.csproj" />
+    <Project Path="TransactionProcessing.ConfigurationService.Tests/TransactionProcessing.ConfigurationService.Tests.csproj" />
+  </Folder>
+  <Project Path="TransactionProcessing.ApiDefaults.Sample/TransactionProcessing.ApiDefaults.Sample.csproj" />    
+</Solution>

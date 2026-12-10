@@ -19,6 +19,7 @@ Reusable .NET libraries for transaction-processing services, including logging, 
 | `TransactionProcessing.Shared.Logger` | Logging and correlation context | [![Version](https://img.shields.io/feedz/v/transactionprocessing/nugets/TransactionProcessing.Shared.Logger.svg?label=Version)](https://feedz.io/portal/org/transactionprocessing/repository/nugets/packages/TransactionProcessing.Shared.Logger) |
 | `TransactionProcessing.ApiDefaults` | Minimal API versioning, OpenAPI, and Scalar defaults | [![Version](https://img.shields.io/feedz/v/transactionprocessing/nugets/TransactionProcessing.ApiDefaults.svg?label=Version)](https://feedz.io/portal/org/transactionprocessing/repository/nugets/packages/TransactionProcessing.ApiDefaults) |
 | `TransactionProcessing.CertificateDefaults` | Kestrel HTTPS certificate configuration for PFX or PEM | [![Version](https://img.shields.io/feedz/v/transactionprocessing/nugets/TransactionProcessing.CertificateDefaults.svg?label=Version)](https://feedz.io/portal/org/transactionprocessing/repository/nugets/packages/TransactionProcessing.CertificateDefaults) |
+| `TransactionProcessing.ConfigurationService` | Hosted configuration provider with five-minute refresh | [![Version](https://img.shields.io/feedz/v/transactionprocessing/nugets/TransactionProcessing.ConfigurationService.svg?label=Version)](https://feedz.io/portal/org/transactionprocessing/repository/nugets/packages/TransactionProcessing.ConfigurationService) |
 
 ## Requirements
 
@@ -47,6 +48,7 @@ Other packages can be installed independently depending on the functionality req
 - Reusable integration-testing infrastructure
 - Shared URL-based API versioning, per-version OpenAPI documents, and Scalar UI (`TransactionProcessing.ApiDefaults`)
 - Kestrel HTTPS certificate configuration for PFX or PEM certificate chains (`TransactionProcessing.CertificateDefaults`)
+- Hosted configuration loaded through the standard .NET configuration and options APIs (`TransactionProcessing.ConfigurationService`)
 
 ## Kestrel certificate defaults
 
@@ -67,6 +69,21 @@ builder.WebHost.ConfigureTransactionProcessingHttps();
 The package reads `ServiceOptions:KestrelOptions`: configure `Path` and `Password` for a password-protected PFX, or `Path` and `KeyPath` for a PEM full chain and separate private key. Keep listener URLs in standard Kestrel or `ASPNETCORE_URLS` configuration. Outbound `AddHttpClient` registrations use normal operating-system certificate trust and hostname validation.
 
 See the [CertificateDefaults package guide](TransactionProcessing.CertificateDefaults/README.md) for secret handling, file permissions, full-chain requirements, restart-based rotation, and the runnable sample.
+
+## Hosted configuration
+
+Install `TransactionProcessing.ConfigurationService` in a consuming .NET service and register it during configuration setup:
+
+```csharp
+builder.Configuration.AddConfigurationService(options =>
+{
+    options.BaseAddress = new Uri(builder.Configuration["ConfigurationService:BaseAddress"]!);
+    options.ServiceId = builder.Configuration["ConfigurationService:ServiceId"]!;
+    options.ApiKey = builder.Configuration["ConfigurationService:ApiKey"]!;
+});
+```
+
+Each deployment environment has its own configuration-service endpoint. Keep only these bootstrap settings outside the hosted provider. Supply the API key through a deployment secret store and do not commit real configuration values. The provider loads once at startup, polls published configuration every five minutes, and reloads `IConfiguration` and `IOptionsMonitor<T>` when the ETag changes. See the [provider guide](src/TransactionProcessing.ConfigurationService/README.md) and the [hosted service guide](src/TransactionProcessing.ConfigurationService.Hosting/README.md).
 
 ## API defaults sample
 

@@ -161,6 +161,25 @@ public abstract class BaseDockerHelper{
         result.Add("Logging:LogLevel:Default","Information");
         result.Add("Logging:EventLog:LogLevel","Default=None");
 
+        (String serviceId, String name) healthData = containerType switch {
+                                                         ContainerType.CallbackHandler => ("callback-handler", "Callback Handler"),
+                                                         ContainerType.MessagingService => ("messaging-service", "Messaging Service"),
+                                                         ContainerType.SecurityService => ("security-service", "Security Service"),
+                                                         ContainerType.TestHost => ("test-hosts", "Test Hosts"),
+                                                         ContainerType.TransactionProcessor => ("transaction-processor", "Transaction Processor"),
+                                                         ContainerType.FileProcessor => ("file-processor", "File Processor"),
+                                                         ContainerType.TransactionProcessorAcl => ("transaction-processor-acl", "Transaction Processor ACL"),
+                                                         ContainerType.ConfigurationHost => ("mobile-configuration", "Mobile Configuration"),
+                                                         ContainerType.EstateManagementUI => ("estate-management-ui", "Estate Management UI"),
+                                                         ContainerType.EstateReporting => ("estate-reporting-api", "Estate Reporting"),
+                                                         //ContainerType.SubscriptionService => ("callback-handler", "Callback Handler"),
+                                                         _ => default((String, String))
+                                                     };
+        if (healthData != default){
+            result.Add("HealthMonitoring:Service:ServiceId", healthData.serviceId);
+            result.Add("HealthMonitoring:Service:Name", healthData.name);
+        }
+
         return result;
     }
 

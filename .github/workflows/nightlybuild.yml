@@ -29,10 +29,10 @@ jobs:
         dotnet-version: 11.0.x
 
     - name: Restore Nuget Packages
-      run: dotnet restore TransactionProcessing.sln --source ${{ secrets.PUBLICFEEDURL }} --source ${{ secrets.PRIVATEFEED_URL }}
+      run: dotnet restore TransactionProcessing.slnx --source ${{ secrets.PUBLICFEEDURL }} --source ${{ secrets.PRIVATEFEED_URL }}
 
     - name: Build Code
-      run: dotnet build TransactionProcessing.sln --configuration Release
+      run: dotnet build TransactionProcessing.slnx --configuration Release
 
     - name: Trust root certificate
       run: |
@@ -43,6 +43,11 @@ jobs:
       run: |
         echo "ASPNETCORE_ENVIRONMENT are > ${ASPNETCORE_ENVIRONMENT}"
         dotnet test "TransactionProcessing.Shared.Tests/TransactionProcessing.Shared.Tests.csproj"
+        dotnet test "TransactionProcessing.UnionResults.Tests/TransactionProcessing.UnionResults.Tests.csproj"
+        dotnet test "TransactionProcessing.UnionResults.AspNetCore.Tests/TransactionProcessing.UnionResults.AspNetCore.Tests.csproj"
+        dotnet test "TransactionProcessing.ApiDefaults.Tests/TransactionProcessing.ApiDefaults.Tests.csproj"
+        dotnet test "TransactionProcessing.ConfigurationService.Tests/TransactionProcessing.ConfigurationService.Tests.csproj"
+        dotnet test "TransactionProcessing.CertificateDefaults.Tests/TransactionProcessing.CertificateDefaults.Tests.csproj"
 
     - name: Run Event Store Tests
       run: |
@@ -53,6 +58,7 @@ jobs:
     - name: Run Integration Tests
       run: |
         echo "ASPNETCORE_ENVIRONMENT are > ${ASPNETCORE_ENVIRONMENT}"
+        dotnet test "TransactionProcessing.Shared.IntegrationTesting.UnitTests/TransactionProcessing.Shared.IntegrationTesting.UnitTests.csproj"
         dotnet test "TransactionProcessing.Shared.IntegrationTesting.Tests/TransactionProcessing.Shared.IntegrationTesting.Tests.csproj"
 
     - uses: actions/upload-artifact@v4.4.3
