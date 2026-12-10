@@ -22,10 +22,10 @@ jobs:
         dotnet-version: 11.0.x
 
     - name: Restore Nuget Packages
-      run: dotnet restore TransactionProcessing.sln --source ${{ secrets.PUBLICFEEDURL }} --source ${{ secrets.PRIVATEFEED_URL }}
+      run: dotnet restore TransactionProcessing.slnx --source ${{ secrets.PUBLICFEEDURL }} --source ${{ secrets.PRIVATEFEED_URL }}
 
     - name: Build Code
-      run: dotnet build TransactionProcessing.sln --configuration Release
+      run: dotnet build TransactionProcessing.slnx --configuration Release
 
     - name: Trust root certificate
       run: |
