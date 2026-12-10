@@ -67,6 +67,9 @@ jobs:
 
         dotnet pack "TransactionProcessing.CertificateDefaults/TransactionProcessing.CertificateDefaults.csproj" /p:PackageVersion=${{ steps.get_version.outputs.VERSION }} --output Nugets
         dotnet nuget push Nugets/TransactionProcessing.CertificateDefaults.${{ steps.get_version.outputs.VERSION }}.nupkg --api-key ${{ secrets.PRIVATEFEED_APIKEY }} --source ${{ secrets.PRIVATEFEED_URL }}
+
+        dotnet pack "TransactionProcessing.ConfigurationService/TransactionProcessing.ConfigurationService.csproj" /p:PackageVersion=${{ steps.get_version.outputs.VERSION }} --output Nugets
+        dotnet nuget push Nugets/TransactionProcessing.ConfigurationService.${{ steps.get_version.outputs.VERSION }}.nupkg --api-key ${{ secrets.PRIVATEFEED_APIKEY }} --source ${{ secrets.PRIVATEFEED_URL }}
     
     - name: Publish API
       if: ${{ github.event.release.prerelease == false }} 
