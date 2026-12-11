@@ -42,7 +42,8 @@ public class GenericSteps
                                   DockerServices.CallbackHandler | DockerServices.FileProcessor |
                                   DockerServices.TestHost | DockerServices.TransactionProcessor |
                                   DockerServices.TransactionProcessorAcl | DockerServices.ConfigurationHost | 
-                                  DockerServices.EstateManagementUI | DockerServices.EstateReporting | DockerServices.SubscriptionService;
+                                  DockerServices.EstateManagementUI | DockerServices.EstateReporting | DockerServices.SubscriptionService |
+                                  DockerServices.ConfigurationService;
 
         this.TestingContext.Logger = logger;
         this.TestingContext.Logger.LogInformation("About to Start Containers for Scenario Run");

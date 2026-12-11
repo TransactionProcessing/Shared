@@ -52,6 +52,7 @@ public static class ConfigurationApiEndpoints
         string serviceId,
         HttpContext context,
         ConfigurationServiceDbContext database,
+        ContainerConfigurationTransformer transformer,
         CancellationToken cancellationToken)
     {
         string apiKey = context.Request.Headers["X-Configuration-Key"].ToString();
@@ -90,7 +91,7 @@ public static class ConfigurationApiEndpoints
         }
 
         context.Response.Headers.ETag = configuration.ETag;
-        return Results.Text(configuration.JsonDocument, "application/json");
+        return Results.Text(transformer.Transform(configuration.JsonDocument), "application/json");
     }
 
     private static async Task<IResult> LoginAsync(

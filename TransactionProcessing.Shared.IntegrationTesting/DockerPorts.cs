@@ -28,4 +28,5 @@ public static class DockerPorts
 
     public static readonly Int32 SubscriptionServiceDockerPort = 8080;
     public static readonly Int32 SqlServerDockerPort = 1433;
+    public static readonly Int32 ConfigServiceDockerPort = 9300;
 }

@@ -17,6 +17,7 @@ public enum ContainerType
     EstateManagementUI,
     EstateReporting,
     SubscriptionService,
+    ConfigurationService,
     NotSet
 }
 
@@ -37,4 +38,5 @@ public enum DockerServices
     EstateManagementUI = 1024,
     EstateReporting = 2048,
     SubscriptionService = 4096,
+    ConfigurationService = 8192,
 }

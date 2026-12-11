@@ -23,6 +23,7 @@ using System.Net.Http;
 using System.Net.Security;
 using System.Runtime.InteropServices;
 using System.Text;
+using System.Text.RegularExpressions;
 using System.Threading;
 using System.Threading.Tasks;
 
@@ -64,6 +65,8 @@ public abstract class BaseDockerHelper{
 
     public String ConfigHostContainerName;
     public Int32 ConfigHostPort;
+    protected String ConfigServiceContainerName;
+    public Int32 ConfigServicePort;
     protected Int32 KurrentDbHttpPort;
     protected Int32 KurrentDbSecureHttpPort;
 
@@ -138,6 +141,7 @@ public abstract class BaseDockerHelper{
         this.ImageDetails.Add(ContainerType.FileProcessor, ("stuartferguson/fileprocessor:master", true));
         this.ImageDetails.Add(ContainerType.TransactionProcessorAcl, ("stuartferguson/transactionprocessoracl:master", true));
         this.ImageDetails.Add(ContainerType.ConfigurationHost, ("stuartferguson/mobileconfiguration:master", true));
+        this.ImageDetails.Add(ContainerType.ConfigurationService, ("configurationservice:latest", false));
         this.ImageDetails.Add(ContainerType.EstateManagementUI, ("stuartferguson/estatemanagementui:master", true));
         this.ImageDetails.Add(ContainerType.EstateReporting, ("stuartferguson/estatereportingapi:master", true));
         this.ImageDetails.Add(ContainerType.SubscriptionService, ("stuartferguson/subscriptionservice:master", true));
@@ -170,6 +174,7 @@ public abstract class BaseDockerHelper{
                                                          ContainerType.FileProcessor => ("file-processor", "File Processor"),
                                                          ContainerType.TransactionProcessorAcl => ("transaction-processor-acl", "Transaction Processor ACL"),
                                                          ContainerType.ConfigurationHost => ("mobile-configuration", "Mobile Configuration"),
+                                                         ContainerType.ConfigurationService => ("configuration-service", "Configuration Service"),
                                                          ContainerType.EstateManagementUI => ("estate-management-ui", "Estate Management UI"),
                                                          ContainerType.EstateReporting => ("estate-reporting-api", "Estate Reporting"),
                                                          //ContainerType.SubscriptionService => ("callback-handler", "Callback Handler"),
@@ -234,6 +239,7 @@ public abstract class BaseDockerHelper{
     {
         List<IReadOnlyList<DockerServices>> startupGroups = [
             [DockerServices.SqlServer],
+            [DockerServices.ConfigurationService],
             [DockerServices.KurrentDb],
             [DockerServices.SubscriptionService],
             [
@@ -266,6 +272,7 @@ public abstract class BaseDockerHelper{
         key switch {
             ContainerType.CallbackHandler => this.CallbackHandlerPort,            
             ContainerType.ConfigurationHost => this.ConfigHostPort,
+            ContainerType.ConfigurationService => this.ConfigServicePort,
             ContainerType.FileProcessor => this.FileProcessorPort,
             ContainerType.MessagingService => this.MessagingServicePort,
             ContainerType.SecurityService => this.SecurityServicePort,
@@ -358,6 +365,7 @@ public abstract class BaseDockerHelper{
         this.TransactionProcessorContainerName = $"transaction{this.TestId:N}";
         this.TransactionProcessorAclContainerName = $"transactionacl{this.TestId:N}";
         this.ConfigHostContainerName = $"mobileconfighost{this.TestId:N}";
+        this.ConfigServiceContainerName = $"configservice{this.TestId:N}";
         this.EstateManagementUiContainerName = $"estateadministrationui{this.TestId:N}";
         this.EstateReportingContainerName = $"estatereporting{this.TestId:N}";
         this.SubscriptionServiceContainerName= $"subscriptionservice{this.TestId:N}";
@@ -548,6 +556,42 @@ public abstract class BaseDockerHelper{
         configHostContainer = this.MountIntegrationTestCertificate(configHostContainer);
 
         return configHostContainer;
+    }
+
+    public virtual ContainerBuilder SetupConfigurationServiceContainer()
+    {
+        this.Trace("About to Start Configuration Service Container");
+        Dictionary<String, String> environmentVariables = new()
+        {
+            ["ConnectionStrings:ConfigurationService"] = this.SetConnectionString($"ConfigurationService-{this.TestId}", this.UseSecureSqlServerDatabase),
+            ["Bootstrap:AdminUsername"] = Environment.GetEnvironmentVariable("CONFIG_ADMIN_USERNAME") ?? "integration-admin",
+            ["Bootstrap:AdminPassword"] = Environment.GetEnvironmentVariable("CONFIG_ADMIN_PASSWORD") ?? "integration-test-password",
+            ["ConfigurationTransform:FileProcessorContainerName"] = this.FileProcessorContainerName,
+            ["ConfigurationTransform:SecurityServiceContainerName"] = this.SecurityServiceContainerName,
+            ["ConfigurationTransform:MessagingServiceContainerName"] = this.MessagingServiceContainerName,
+            ["ConfigurationTransform:TransactionProcessorContainerName"] = this.TransactionProcessorContainerName,
+            ["ConfigurationTransform:EstateReportingContainerName"] = this.EstateReportingContainerName,
+            ["ConfigurationTransform:SqlServerContainerName"] = this.SqlServerContainerName,
+            ["ConfigurationTransform:KurrentDbContainerName"] = this.KurrentDbContainerName,
+            ["ConfigurationTransform:TestHostContainerName"] = this.TestHostContainerName,
+            ["ConfigurationTransform:SqlUsername"] = this.SqlCredentials.usename,
+            ["ConfigurationTransform:SqlPassword"] = this.SqlCredentials.password
+        };
+
+        foreach (KeyValuePair<String, String> item in this.GetAdditionalVariables(ContainerType.ConfigurationService))
+        {
+            environmentVariables[item.Key] = item.Value;
+        }
+
+        this.ConfigureHttpsContainer(environmentVariables, DockerPorts.ConfigServiceDockerPort);
+        (String imageName, Boolean useLatest) imageDetails = this.GetRequiredImageDetails(ContainerType.ConfigurationService);
+        ContainerBuilder container = new ContainerBuilder(imageDetails.imageName)
+            .WithName(this.ConfigServiceContainerName)
+            .WithEnvironment(environmentVariables)
+            .MountHostFolder(this.HostTraceFolder)
+            .WithPortBinding(DockerPorts.ConfigServiceDockerPort, true);
+
+        return this.MountIntegrationTestCertificate(container);
     }
 
     public virtual ContainerBuilder SetupMessagingServiceContainer(){
@@ -993,6 +1037,7 @@ public abstract class BaseDockerHelper{
             ContainerType.SecurityService => ("https", this.SecurityServicePort),
             ContainerType.TransactionProcessorAcl => ("https", this.TransactionProcessorAclPort),
             ContainerType.ConfigurationHost => ("https", this.ConfigHostPort),
+            ContainerType.ConfigurationService => ("https", this.ConfigServicePort),
             ContainerType.EstateManagementUI => ("https", this.EstateManagementUiPort),
             ContainerType.EstateReporting => ("https", this.EstateReportingPort),
             //ContainerType.SubscriptionService => ("https", this.SubscriptionServicePort),
@@ -1198,6 +1243,48 @@ public abstract class BaseDockerHelper{
         return connectionString;
     }
 
+    protected async Task SeedConfigurationServiceAsync(CancellationToken cancellationToken)
+    {
+        String seedFile = Path.Combine(AppContext.BaseDirectory, "Sql", "ConfigurationServiceSeed.sql");
+        if (!File.Exists(seedFile))
+        {
+            throw new FileNotFoundException("Configuration Service seed SQL file was not copied to the integration test output directory.", seedFile);
+        }
+
+        String databaseName = GetScenarioDatabaseName(
+            $"ConfigurationService-{this.TestId}",
+            this.TestId,
+            this.SharedSqlServerFixture is not null);
+        SqlConnectionStringBuilder connectionString = new(this.SetConnectionString(databaseName, this.UseSecureSqlServerDatabase))
+        {
+            DataSource = $"127.0.0.1,{this.SqlServerPort}"
+        };
+
+        String sql = await File.ReadAllTextAsync(seedFile, cancellationToken).ConfigureAwait(false);
+        String[] batches = Regex.Split(sql, @"^\s*GO\s*(?:--.*)?$", RegexOptions.Multiline | RegexOptions.IgnoreCase);
+        await using SqlConnection connection = new(connectionString.ConnectionString);
+        await connection.OpenAsync(cancellationToken).ConfigureAwait(false);
+        await using SqlTransaction transaction = (SqlTransaction)await connection.BeginTransactionAsync(cancellationToken).ConfigureAwait(false);
+
+        try
+        {
+            foreach (String batch in batches.Where(batch => !String.IsNullOrWhiteSpace(batch)))
+            {
+                await using SqlCommand command = new(batch, connection, transaction);
+                command.CommandTimeout = 120;
+                await command.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false);
+            }
+
+            await transaction.CommitAsync(cancellationToken).ConfigureAwait(false);
+            this.Trace("Configuration Service test seed SQL completed");
+        }
+        catch
+        {
+            await transaction.RollbackAsync(CancellationToken.None).ConfigureAwait(false);
+            throw;
+        }
+    }
+
     protected static String GetScenarioDatabaseName(
         String databaseName,
         Guid testId,
@@ -1287,6 +1374,7 @@ public abstract class BaseDockerHelper{
                 DockerServices.KurrentDb => ContainerType.KurrentDb,
                 DockerServices.SqlServer => ContainerType.SqlServer,
                 DockerServices.ConfigurationHost => ContainerType.ConfigurationHost,
+                DockerServices.ConfigurationService => ContainerType.ConfigurationService,
                 DockerServices.EstateManagementUI => ContainerType.EstateManagementUI,
                 DockerServices.EstateReporting => ContainerType.EstateReporting,
                 DockerServices.SubscriptionService => ContainerType.SubscriptionService,
@@ -1396,6 +1484,9 @@ public abstract class BaseDockerHelper{
                 break;
             case ContainerType.ConfigurationHost:
                 ConfigHostPort = GetPort(DockerPorts.ConfigHostDockerPort);
+                break;
+            case ContainerType.ConfigurationService:
+                ConfigServicePort = GetPort(DockerPorts.ConfigServiceDockerPort);
                 break;
             case ContainerType.EstateManagementUI:
                 EstateManagementUiPort = GetPort(DockerPorts.EstateManagementUIDockerPort);

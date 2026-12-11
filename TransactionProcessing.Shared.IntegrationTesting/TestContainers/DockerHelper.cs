@@ -111,6 +111,11 @@ public abstract class DockerHelper : BaseDockerHelper
                 DateTimeOffset startedAt = DateTimeOffset.UtcNow;
                 this.Trace($"Starting container [{service}]");
                 await StartContainer2(setupContainer, networks, service, cancellationToken);
+                if (service == DockerServices.ConfigurationService)
+                {
+                    await this.SeedConfigurationServiceAsync(cancellationToken).ConfigureAwait(false);
+                }
+
                 TimeSpan elapsed = DateTimeOffset.UtcNow - startedAt;
                 this.Trace($"Container [{service}] started in {elapsed.TotalSeconds:N1}s");
             }
@@ -127,6 +132,7 @@ public abstract class DockerHelper : BaseDockerHelper
                 DockerServices.FileProcessor => this.SetupFileProcessorContainer,
                 DockerServices.TransactionProcessorAcl => this.SetupTransactionProcessorAclContainer,
                 DockerServices.ConfigurationHost => this.SetupConfigHostContainer,
+                DockerServices.ConfigurationService => this.SetupConfigurationServiceContainer,
                 DockerServices.EstateManagementUI => this.SetupEstateManagementUiContainer,
                 DockerServices.EstateReporting => this.SetupEstateReportingContainer,
                 DockerServices.SubscriptionService => this.SetupSubscriptionServiceContainer,
