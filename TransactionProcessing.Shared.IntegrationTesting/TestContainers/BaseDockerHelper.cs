@@ -1339,7 +1339,10 @@ public abstract class BaseDockerHelper{
             await Retry.For(async cancellationToken =>
             {
                 containerStarted = false;
-                ContainerBuilder containerBuilder = buildContainerFunc();
+                ContainerBuilder containerBuilder = buildContainerFunc()
+                    .WithEnvironment(
+                        "ConfigurationService:BaseAddress",
+                        $"https://{this.ConfigServiceContainerName}:{DockerPorts.ConfigServiceDockerPort}");
 
                 foreach (INetwork networkService in networkServices) {
                     containerBuilder = containerBuilder.WithNetwork(networkService);
