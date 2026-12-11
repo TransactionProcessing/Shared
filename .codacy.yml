@@ -16,6 +16,7 @@ exclude_paths:
   - "TransactionProcessing.CertificateDefaults.Tests/**"
   - "TransactionProcessing.ConfigurationService.Tests/**"
   - "TransactionProcessing.Shared.IntegrationTesting/projections/**"
+  - "TransactionProcessing.Shared.IntegrationTesting/Sql/ConfigurationServiceSeed.sql"
   - "TransactionProcessing.Shared.IntegrationTesting.Tests/**"
   - "TransactionProcessing.Shared.IntegrationTesting.UnitTests/**"
   - "TransactionProcessing.Shared.Tests/**"

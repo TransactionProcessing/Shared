@@ -121,6 +121,7 @@ public class DockerHelperStartupPlanTests
 
         startupGroups.Select(group => group.ToArray()).ShouldBe([
             [DockerServices.SqlServer],
+            [DockerServices.ConfigurationService],
             [DockerServices.KurrentDb],
             [DockerServices.SubscriptionService],
             [

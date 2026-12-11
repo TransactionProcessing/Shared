@@ -1,5 +1,6 @@
 using Microsoft.AspNetCore.Authentication.Cookies;
 using Microsoft.EntityFrameworkCore;
+using System.Diagnostics;
 using System.Text.Json;
 using System.Text.Json.Serialization;
 using System.Threading.RateLimiting;
@@ -16,6 +17,19 @@ builder.Services.AddDbContext<ConfigurationServiceDbContext>(options => options.
     connectionString,
     sqlServer => sqlServer.MigrationsHistoryTable(ConfigurationDatabaseMigrator.HistoryTable)));
 builder.Services.AddScoped<ConfigurationOperations>();
+builder.Services.AddSingleton(new ContainerConfigurationTransformer(new ContainerConfigurationOptions
+{
+    FileProcessorContainerName = builder.Configuration["ConfigurationTransform:FileProcessorContainerName"],
+    SecurityServiceContainerName = builder.Configuration["ConfigurationTransform:SecurityServiceContainerName"],
+    MessagingServiceContainerName = builder.Configuration["ConfigurationTransform:MessagingServiceContainerName"],
+    TransactionProcessorContainerName = builder.Configuration["ConfigurationTransform:TransactionProcessorContainerName"],
+    EstateReportingContainerName = builder.Configuration["ConfigurationTransform:EstateReportingContainerName"],
+    SqlServerContainerName = builder.Configuration["ConfigurationTransform:SqlServerContainerName"],
+    KurrentDbContainerName = builder.Configuration["ConfigurationTransform:KurrentDbContainerName"],
+    TestHostContainerName = builder.Configuration["ConfigurationTransform:TestHostContainerName"],
+    SqlUsername = builder.Configuration["ConfigurationTransform:SqlUsername"],
+    SqlPassword = builder.Configuration["ConfigurationTransform:SqlPassword"]
+}));
 builder.Services.AddRazorPages(options =>
 {
     options.Conventions.AuthorizeFolder("/");
@@ -87,6 +101,32 @@ app.UseStaticFiles();
 app.UseApiDefaults();
 app.MapGet("/healthz", async (ConfigurationServiceDbContext database, CancellationToken cancellationToken) =>
     await database.Database.CanConnectAsync(cancellationToken) ? Results.Ok(new { status = "ready" }) : Results.StatusCode(StatusCodes.Status503ServiceUnavailable));
+app.MapGet("/healthui", async (ConfigurationServiceDbContext database, CancellationToken cancellationToken) =>
+{
+    Stopwatch timer = Stopwatch.StartNew();
+    bool databaseIsHealthy = await database.Database.CanConnectAsync(cancellationToken);
+    timer.Stop();
+
+    string status = databaseIsHealthy ? "Healthy" : "Unhealthy";
+    string duration = timer.Elapsed.ToString();
+    object databaseEntry = new
+    {
+        data = new Dictionary<string, string>(),
+        duration,
+        status,
+        tags = new[] { "db", "sql", "sqlserver" }
+    };
+    object healthReport = new
+    {
+        status,
+        totalDuration = duration,
+        entries = new Dictionary<string, object> { ["Config Service Database"] = databaseEntry }
+    };
+
+    return Results.Json(
+        healthReport,
+        statusCode: databaseIsHealthy ? StatusCodes.Status200OK : StatusCodes.Status503ServiceUnavailable);
+});
 app.MapConfigurationApi();
 app.MapRazorPages();
 
