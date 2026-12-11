@@ -7,6 +7,11 @@ using NLog;
 using Reqnroll;
 
 public class TestDockerHelper : DockerHelper{
+    public TestDockerHelper()
+    {
+        this.SetImageDetails(ContainerType.ConfigurationService, ("configurationservice:latest", false));
+    }
+
     public override async Task CreateSubscriptions(CancellationToken cancellationToken){
         // Nothing here
     }

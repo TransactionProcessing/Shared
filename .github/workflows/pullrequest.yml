@@ -49,7 +49,7 @@ jobs:
         dotnet test "TransactionProcessing.Shared.EventStoreContext.Tests/TransactionProcessing.Shared.EventStoreContext.Tests.csproj"
 
     - name: Build Configuration Service Docker Image
-      run: docker build --tag configurationservice:latest --tag stuartferguson/configurationservice:master --file TransactionProcessing.ConfigurationService.Hosting/Dockerfile .
+      run: docker build --tag configurationservice:latest --file TransactionProcessing.ConfigurationService.Hosting/Dockerfile .
 
     - name: Run Integration Tests
       run: |
