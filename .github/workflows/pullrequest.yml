@@ -48,6 +48,9 @@ jobs:
         dotnet test "TransactionProcessing.Shared.EventStore.Tests/TransactionProcessing.Shared.EventStore.Tests.csproj"
         dotnet test "TransactionProcessing.Shared.EventStoreContext.Tests/TransactionProcessing.Shared.EventStoreContext.Tests.csproj"
 
+    - name: Build Configuration Service Docker Image
+      run: docker build --tag configurationservice:latest --file TransactionProcessing.ConfigurationService.Hosting/Dockerfile .
+
     - name: Run Integration Tests
       run: |
         echo "ASPNETCORE_ENVIRONMENT are > ${ASPNETCORE_ENVIRONMENT}"

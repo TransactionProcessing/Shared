@@ -16,6 +16,11 @@ public sealed class ConfigurationServiceSeedTests
 
     private sealed class ConfigurationServiceDockerHelper : TestDockerHelper
     {
+        public ConfigurationServiceDockerHelper()
+        {
+            this.SetImageDetails(ContainerType.ConfigurationService, ("configurationservice:latest", false));
+        }
+
         public string SecurityServiceContainerNameForTesting => this.SecurityServiceContainerName;
 
         protected override Task LoadEventStoreProjections(CancellationToken cancellationToken) =>

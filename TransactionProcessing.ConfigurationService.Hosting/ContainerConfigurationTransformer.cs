@@ -20,6 +20,11 @@ public sealed class ContainerConfigurationOptions
 
 public sealed class ContainerConfigurationTransformer
 {
+    private static readonly HashSet<string> OperatorAddressPropertyNames = new(StringComparer.OrdinalIgnoreCase)
+    {
+        "Url", "Uri", "Host", "Hostname", "Address", "Endpoint", "BaseUrl", "BaseUri", "BaseAddress"
+    };
+
     private readonly ContainerConfigurationOptions options;
 
     public ContainerConfigurationTransformer(ContainerConfigurationOptions options) => this.options = options;
@@ -32,6 +37,16 @@ public sealed class ContainerConfigurationTransformer
             return json;
         }
 
+        this.TransformAppSettings(configuration);
+        this.TransformConnectionStrings(configuration);
+        this.TransformEventStoreConnection(configuration);
+        this.TransformOperatorConfiguration(configuration);
+
+        return configuration.ToJsonString();
+    }
+
+    private void TransformAppSettings(JsonObject configuration)
+    {
         JsonObject? appSettings = configuration["AppSettings"] as JsonObject;
         this.ReplaceUrlProperty(appSettings, "FileProcessorApi", this.options.FileProcessorContainerName);
         this.ReplaceUrlProperty(appSettings, "SecurityService", this.options.SecurityServiceContainerName);
@@ -40,43 +55,51 @@ public sealed class ContainerConfigurationTransformer
         this.ReplaceUrlProperty(appSettings, "EstateReportingApi", this.options.EstateReportingContainerName);
 
         string? securityService = appSettings?["SecurityService"]?.GetValue<string>();
-        if (!string.IsNullOrWhiteSpace(securityService)
-            && !string.IsNullOrWhiteSpace(this.options.SecurityServiceContainerName))
+        if (string.IsNullOrWhiteSpace(securityService) || string.IsNullOrWhiteSpace(this.options.SecurityServiceContainerName))
         {
-            SetString(configuration["SecurityConfiguration"] as JsonObject, "Authority", securityService);
-            SetString(configuration["ServiceOptions"] as JsonObject, "PublicOrigin", securityService);
-            SetString(configuration["ServiceOptions"] as JsonObject, "IssuerUrl", securityService);
+            return;
         }
 
-        if (configuration["ConnectionStrings"] is JsonObject connectionStrings)
-        {
-            foreach (KeyValuePair<string, JsonNode?> item in connectionStrings.ToList())
-            {
-                if (item.Value is not JsonValue value || !value.TryGetValue(out string? connectionString)
-                    || string.IsNullOrWhiteSpace(connectionString))
-                {
-                    continue;
-                }
+        SetString(configuration["SecurityConfiguration"] as JsonObject, "Authority", securityService);
+        SetString(configuration["ServiceOptions"] as JsonObject, "PublicOrigin", securityService);
+        SetString(configuration["ServiceOptions"] as JsonObject, "IssuerUrl", securityService);
+    }
 
+    private void TransformConnectionStrings(JsonObject configuration)
+    {
+        if (configuration["ConnectionStrings"] is not JsonObject connectionStrings)
+        {
+            return;
+        }
+
+        foreach (KeyValuePair<string, JsonNode?> item in connectionStrings.ToList())
+        {
+            if (item.Value is JsonValue value && value.TryGetValue(out string? connectionString)
+                && !string.IsNullOrWhiteSpace(connectionString))
+            {
                 connectionStrings[item.Key] = this.TransformSqlConnectionString(connectionString);
             }
         }
+    }
 
+    private void TransformEventStoreConnection(JsonObject configuration)
+    {
         if (configuration["EventStoreSettings"] is JsonObject eventStoreSettings
             && eventStoreSettings["ConnectionString"] is JsonValue eventStoreValue
-            && eventStoreValue.TryGetValue(out string? eventStoreConnectionString)
-            && !string.IsNullOrWhiteSpace(eventStoreConnectionString))
+            && eventStoreValue.TryGetValue(out string? connectionString)
+            && !string.IsNullOrWhiteSpace(connectionString))
         {
-            eventStoreSettings["ConnectionString"] = ReplaceUriHost(eventStoreConnectionString, this.options.KurrentDbContainerName);
+            eventStoreSettings["ConnectionString"] = ReplaceUriHost(connectionString, this.options.KurrentDbContainerName);
         }
+    }
 
+    private void TransformOperatorConfiguration(JsonObject configuration)
+    {
         if (configuration["OperatorConfiguration"] is JsonNode operatorConfiguration
             && !string.IsNullOrWhiteSpace(this.options.TestHostContainerName))
         {
-            this.ReplaceOperatorHosts(operatorConfiguration, this.options.TestHostContainerName);
+            ReplaceOperatorHosts(operatorConfiguration, this.options.TestHostContainerName);
         }
-
-        return configuration.ToJsonString();
     }
 
     private string TransformSqlConnectionString(string connectionString)
@@ -158,40 +181,80 @@ public sealed class ContainerConfigurationTransformer
         return value[..authorityStart] + replacementAuthority + value[(authorityStart + originalAuthority.Length)..];
     }
 
-    private void ReplaceOperatorHosts(JsonNode node, string containerName)
+    private static void ReplaceOperatorHosts(JsonNode node, string containerName, bool replaceAddressArrayValues = false)
     {
         if (node is JsonObject obj)
         {
-            foreach (KeyValuePair<string, JsonNode?> item in obj.ToList())
-            {
-                if (item.Value is JsonValue value && value.TryGetValue(out string? text) && text is not null)
-                {
-                    obj[item.Key] = ReplaceUriHost(text, containerName);
-                    if (IPAddress.TryParse(text, out _))
-                    {
-                        obj[item.Key] = containerName;
-                    }
-                }
-                else if (item.Value is not null)
-                {
-                    this.ReplaceOperatorHosts(item.Value, containerName);
-                }
-            }
+            ReplaceOperatorObjectHosts(obj, containerName);
         }
         else if (node is JsonArray array)
         {
-            for (int index = 0; index < array.Count; index++)
+            ReplaceOperatorArrayHosts(array, containerName, replaceAddressArrayValues);
+        }
+    }
+
+    private static void ReplaceOperatorObjectHosts(JsonObject obj, string containerName)
+    {
+        foreach (KeyValuePair<string, JsonNode?> item in obj.ToList())
+        {
+            bool isAddressProperty = OperatorAddressPropertyNames.Contains(item.Key);
+            if (item.Value is JsonValue value && value.TryGetValue(out string? text) && text is not null)
             {
-                if (array[index] is JsonValue value && value.TryGetValue(out string? text) && text is not null)
+                if (isAddressProperty)
                 {
-                    array[index] = IPAddress.TryParse(text, out _) ? containerName : ReplaceUriHost(text, containerName);
+                    obj[item.Key] = ReplaceOperatorAddress(text, containerName);
                 }
-                else if (array[index] is not null)
-                {
-                    this.ReplaceOperatorHosts(array[index]!, containerName);
-                }
+
+                continue;
+            }
+
+            if (item.Value is not null)
+            {
+                ReplaceOperatorHosts(item.Value, containerName, isAddressProperty);
             }
         }
+    }
+
+    private static void ReplaceOperatorArrayHosts(JsonArray array, string containerName, bool replaceAddressValues)
+    {
+        for (int index = 0; index < array.Count; index++)
+        {
+            if (array[index] is JsonValue value && value.TryGetValue(out string? text) && text is not null)
+            {
+                if (replaceAddressValues)
+                {
+                    array[index] = ReplaceOperatorAddress(text, containerName);
+                }
+
+                continue;
+            }
+
+            if (array[index] is JsonNode child)
+            {
+                ReplaceOperatorHosts(child, containerName, replaceAddressValues);
+            }
+        }
+    }
+
+    private static string ReplaceOperatorAddress(string value, string containerName)
+    {
+        if (IPAddress.TryParse(value, out _))
+        {
+            return containerName;
+        }
+
+        string replacedUrl = ReplaceUriHost(value, containerName);
+        if (!string.Equals(replacedUrl, value, StringComparison.Ordinal))
+        {
+            return replacedUrl;
+        }
+
+        const string TcpPrefix = "tcp://";
+        string candidate = TcpPrefix + value;
+        string replacedAddress = ReplaceUriHost(candidate, containerName);
+        return string.Equals(replacedAddress, candidate, StringComparison.Ordinal)
+            ? value
+            : replacedAddress[TcpPrefix.Length..];
     }
 
     private static void SetString(JsonObject? section, string key, string value)

@@ -66,7 +66,7 @@ public abstract class BaseDockerHelper{
     public String ConfigHostContainerName;
     public Int32 ConfigHostPort;
     protected String ConfigServiceContainerName;
-    public Int32 ConfigServicePort;
+    private Int32 ConfigServicePort;
     protected Int32 KurrentDbHttpPort;
     protected Int32 KurrentDbSecureHttpPort;
 
@@ -141,7 +141,7 @@ public abstract class BaseDockerHelper{
         this.ImageDetails.Add(ContainerType.FileProcessor, ("stuartferguson/fileprocessor:master", true));
         this.ImageDetails.Add(ContainerType.TransactionProcessorAcl, ("stuartferguson/transactionprocessoracl:master", true));
         this.ImageDetails.Add(ContainerType.ConfigurationHost, ("stuartferguson/mobileconfiguration:master", true));
-        this.ImageDetails.Add(ContainerType.ConfigurationService, ("configurationservice:latest", false));
+        this.ImageDetails.Add(ContainerType.ConfigurationService, ("stuartferguson/configurationservice:master", true));
         this.ImageDetails.Add(ContainerType.EstateManagementUI, ("stuartferguson/estatemanagementui:master", true));
         this.ImageDetails.Add(ContainerType.EstateReporting, ("stuartferguson/estatereportingapi:master", true));
         this.ImageDetails.Add(ContainerType.SubscriptionService, ("stuartferguson/subscriptionservice:master", true));
@@ -1261,7 +1261,11 @@ public abstract class BaseDockerHelper{
         };
 
         String sql = await File.ReadAllTextAsync(seedFile, cancellationToken).ConfigureAwait(false);
-        String[] batches = Regex.Split(sql, @"^\s*GO\s*(?:--.*)?$", RegexOptions.Multiline | RegexOptions.IgnoreCase);
+        String[] batches = Regex.Split(
+            sql,
+            @"^\s*GO\s*(?:--.*)?$",
+            RegexOptions.Multiline | RegexOptions.IgnoreCase,
+            TimeSpan.FromSeconds(2));
         await using SqlConnection connection = new(connectionString.ConnectionString);
         await connection.OpenAsync(cancellationToken).ConfigureAwait(false);
         await using SqlTransaction transaction = (SqlTransaction)await connection.BeginTransactionAsync(cancellationToken).ConfigureAwait(false);
