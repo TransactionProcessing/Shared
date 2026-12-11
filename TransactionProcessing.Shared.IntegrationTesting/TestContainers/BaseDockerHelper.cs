@@ -66,7 +66,7 @@ public abstract class BaseDockerHelper{
     public String ConfigHostContainerName;
     public Int32 ConfigHostPort;
     protected String ConfigServiceContainerName;
-    public Int32 ConfigServicePort;
+    public Int32 ConfigServicePort { get; private set; }
     protected Int32 KurrentDbHttpPort;
     protected Int32 KurrentDbSecureHttpPort;
 
