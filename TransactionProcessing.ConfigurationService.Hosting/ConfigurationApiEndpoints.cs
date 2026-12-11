@@ -2,6 +2,7 @@ using System.Security.Claims;
 using Microsoft.AspNetCore.Authentication;
 using Microsoft.AspNetCore.Authentication.Cookies;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.AspNetCore.Mvc;
 using Microsoft.Net.Http.Headers;
 
 namespace TransactionProcessing.ConfigurationService.Hosting;
@@ -52,7 +53,7 @@ public static class ConfigurationApiEndpoints
         string serviceId,
         HttpContext context,
         ConfigurationServiceDbContext database,
-        ContainerConfigurationTransformer transformer,
+        [FromServices] ContainerConfigurationTransformer transformer,
         CancellationToken cancellationToken)
     {
         string apiKey = context.Request.Headers["X-Configuration-Key"].ToString();

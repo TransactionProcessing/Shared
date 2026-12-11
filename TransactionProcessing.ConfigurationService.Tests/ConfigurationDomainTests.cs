@@ -77,6 +77,7 @@ public sealed class ConfigurationDomainTests
         builder.WebHost.UseTestServer();
         builder.Services.AddDbContext<ConfigurationServiceDbContext>(options => options.UseInMemoryDatabase(databaseName));
         builder.Services.AddScoped<ConfigurationOperations>();
+        builder.Services.AddSingleton(new ContainerConfigurationTransformer(new ContainerConfigurationOptions()));
         builder.Services.AddApiDefaults();
         builder.Services.AddSingleton<Microsoft.AspNetCore.DataProtection.IDataProtectionProvider>(
             new Microsoft.AspNetCore.DataProtection.EphemeralDataProtectionProvider());
@@ -166,6 +167,7 @@ public sealed class ConfigurationDomainTests
         builder.WebHost.UseTestServer();
         builder.Services.AddDbContext<ConfigurationServiceDbContext>(options => options.UseInMemoryDatabase(databaseName));
         builder.Services.AddScoped<ConfigurationOperations>();
+        builder.Services.AddSingleton(new ContainerConfigurationTransformer(new ContainerConfigurationOptions()));
         builder.Services.AddApiDefaults();
         builder.Services.AddSingleton<Microsoft.AspNetCore.DataProtection.IDataProtectionProvider>(
             new Microsoft.AspNetCore.DataProtection.EphemeralDataProtectionProvider());
