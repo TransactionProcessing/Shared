@@ -30,6 +30,7 @@ internal sealed class CertificateReloadService(
         }
         catch (OperationCanceledException) when (stoppingToken.IsCancellationRequested)
         {
+            // Host shutdown cancels the pending delay.
         }
     }
 }

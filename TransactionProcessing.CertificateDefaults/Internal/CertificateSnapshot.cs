@@ -10,7 +10,7 @@ internal sealed class CertificateSnapshot : IDisposable
 {
     private readonly X509Certificate2Collection chain;
 
-    private CertificateSnapshot(X509Certificate2 leaf, X509Certificate2Collection chain, string fingerprint)
+    public CertificateSnapshot(X509Certificate2 leaf, X509Certificate2Collection chain, string fingerprint)
     {
         Leaf = leaf;
         this.chain = chain;
@@ -99,11 +99,21 @@ internal sealed class CertificateSnapshot : IDisposable
 
     public void ValidateReplacement(DateTimeOffset now)
     {
+        ValidateLeaf(now);
+        List<X509Certificate2> ordered = OrderChain(now);
+        VerifyChain(ordered, now);
+        if (ordered.Count == 1 && !Leaf.SubjectName.RawData.AsSpan().SequenceEqual(Leaf.IssuerName.RawData))
+        {
+            VerifySystemTrust(now);
+        }
+    }
+
+    private void ValidateLeaf(DateTimeOffset now)
+    {
         if (!Leaf.HasPrivateKey || now < Leaf.NotBefore.ToUniversalTime() || now >= Expires)
         {
             throw new InvalidOperationException("The replacement certificate is not currently valid or has no private key.");
         }
-
         foreach (X509EnhancedKeyUsageExtension usage in Leaf.Extensions.OfType<X509EnhancedKeyUsageExtension>())
         {
             if (!usage.EnhancedKeyUsages.Cast<Oid>().Any(oid => oid.Value is "1.3.6.1.5.5.7.3.1" or "2.5.29.37.0"))
@@ -111,7 +121,10 @@ internal sealed class CertificateSnapshot : IDisposable
                 throw new InvalidOperationException("The replacement certificate does not permit server authentication.");
             }
         }
+    }
 
+    private List<X509Certificate2> OrderChain(DateTimeOffset now)
+    {
         // Validate the supplied issuer links without requiring the deployment's private CA
         // to be installed in the server trust store.
         var remaining = Chain.Cast<X509Certificate2>().ToList();
@@ -136,6 +149,11 @@ internal sealed class CertificateSnapshot : IDisposable
             remaining.Remove(current);
         }
 
+        return ordered;
+    }
+
+    private void VerifyChain(List<X509Certificate2> ordered, DateTimeOffset now)
+    {
         using var verification = new X509Chain();
         verification.ChainPolicy.TrustMode = X509ChainTrustMode.CustomRootTrust;
         verification.ChainPolicy.CustomTrustStore.Add(ordered[^1]);
@@ -151,17 +169,17 @@ internal sealed class CertificateSnapshot : IDisposable
         {
             throw new InvalidOperationException("The replacement certificate chain could not be verified.");
         }
+    }
 
-        if (ordered.Count == 1 && !Leaf.SubjectName.RawData.AsSpan().SequenceEqual(Leaf.IssuerName.RawData))
+    private void VerifySystemTrust(DateTimeOffset now)
+    {
+        using var systemChain = new X509Chain();
+        systemChain.ChainPolicy.DisableCertificateDownloads = true;
+        systemChain.ChainPolicy.RevocationMode = X509RevocationMode.NoCheck;
+        systemChain.ChainPolicy.VerificationTime = now.UtcDateTime;
+        if (!systemChain.Build(Leaf))
         {
-            using var systemChain = new X509Chain();
-            systemChain.ChainPolicy.DisableCertificateDownloads = true;
-            systemChain.ChainPolicy.RevocationMode = X509RevocationMode.NoCheck;
-            systemChain.ChainPolicy.VerificationTime = now.UtcDateTime;
-            if (!systemChain.Build(Leaf))
-            {
-                throw new InvalidOperationException("The replacement is missing its intermediate chain.");
-            }
+            throw new InvalidOperationException("The replacement is missing its intermediate chain.");
         }
     }
 
