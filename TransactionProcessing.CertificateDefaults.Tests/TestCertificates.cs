@@ -11,16 +11,17 @@ internal sealed class TestCertificates : IDisposable
     private readonly RSA leafKey = RSA.Create(2048);
     private bool disposed;
 
-    public TestCertificates()
+    public TestCertificates(DateTimeOffset? leafExpires = null)
     {
         Password = Convert.ToHexString(RandomNumberGenerator.GetBytes(32));
         DateTimeOffset notBefore = DateTimeOffset.UtcNow.AddMinutes(-5);
         DateTimeOffset notAfter = DateTimeOffset.UtcNow.AddDays(2);
 
-        var rootRequest = CreateCaRequest("CN=Test Root", rootKey);
+        string id = Guid.NewGuid().ToString("N");
+        var rootRequest = CreateCaRequest($"CN=Test Root {id}", rootKey);
         Root = rootRequest.CreateSelfSigned(notBefore, notAfter);
 
-        var intermediateRequest = CreateCaRequest("CN=Test Intermediate", intermediateKey);
+        var intermediateRequest = CreateCaRequest($"CN=Test Intermediate {id}", intermediateKey);
         X509Certificate2 intermediatePublic = intermediateRequest.Create(
             Root,
             notBefore,
@@ -41,7 +42,7 @@ internal sealed class TestCertificates : IDisposable
         X509Certificate2 leafPublic = leafRequest.Create(
             Intermediate,
             notBefore,
-            notAfter,
+            leafExpires ?? notAfter,
             RandomNumberGenerator.GetBytes(16));
         Leaf = leafPublic.CopyWithPrivateKey(leafKey);
 
@@ -71,6 +72,13 @@ internal sealed class TestCertificates : IDisposable
     public string FullChainPath { get; }
     public string PrivateKeyPath { get; }
     public string Password { get; }
+
+    public void WritePfx(string path, string password)
+    {
+        using X509Certificate2 intermediate = X509CertificateLoader.LoadCertificate(Intermediate.RawData);
+        var certificates = new X509Certificate2Collection { Leaf, intermediate };
+        File.WriteAllBytes(path, certificates.Export(X509ContentType.Pkcs12, password)!);
+    }
 
     public void Dispose()
     {

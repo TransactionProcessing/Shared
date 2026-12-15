@@ -1,229 +1,189 @@
-using System.Security.Cryptography;
 using System.Security.Cryptography.X509Certificates;
-using System.Text.RegularExpressions;
+using Microsoft.AspNetCore.Connections;
+using Microsoft.AspNetCore.Connections.Features;
 using Microsoft.AspNetCore.Server.Kestrel.Core;
 using Microsoft.Extensions.Configuration;
+using Microsoft.Extensions.Logging;
 
 namespace TransactionProcessing.CertificateDefaults.Internal;
 
 internal sealed class KestrelCertificateSet : IDisposable
 {
-    private readonly List<X509Certificate2> certificates = [];
-    private bool disposed;
-    private static readonly TimeSpan PemRegexTimeout = TimeSpan.FromSeconds(1);
-
-    public X509Certificate2? ServerCertificate { get; private set; }
-
-    public X509Certificate2Collection Chain { get; } = [];
-
-    public void Load(IConfigurationSection configuration)
+    private sealed class Generation(CertificateSnapshot snapshot)
     {
-        ArgumentNullException.ThrowIfNull(configuration);
+        public CertificateSnapshot Snapshot { get; } = snapshot;
+        public int Connections { get; set; }
+        public bool Retired { get; set; }
+        public bool Disposed { get; set; }
+    }
 
-        string? path = configuration["Path"];
-        string? password = configuration["Password"];
-        string? keyPath = configuration["KeyPath"];
+    private readonly object gate = new();
+    private IConfigurationSection configuration = null!;
+    private Generation initial = null!;
+    private Generation current = null!;
+    private bool disposed;
 
-        if (string.IsNullOrWhiteSpace(path))
+    public bool ReloadEnabled { get; private set; }
+    public TimeSpan ReloadBeforeExpiry { get; private set; }
+    public DateTimeOffset Expires
+    {
+        get { lock (gate) return current.Snapshot.Expires; }
+    }
+
+    public void Load(IConfigurationSection section)
+    {
+        configuration = section;
+        ReloadEnabled = section.GetValue<bool>("ReloadEnabled");
+        ReloadBeforeExpiry = section.GetValue<TimeSpan?>("ReloadBeforeExpiry") ?? TimeSpan.FromHours(1);
+        if (ReloadEnabled && ReloadBeforeExpiry <= TimeSpan.Zero)
         {
-            throw new InvalidOperationException(
-                "HTTPS certificate configuration is required at ServiceOptions:KestrelOptions:Path.");
+            throw new InvalidOperationException("ReloadBeforeExpiry must be a positive time span.");
         }
 
-        try
-        {
-            if (!string.IsNullOrWhiteSpace(keyPath))
-            {
-                if (!string.IsNullOrEmpty(password))
-                {
-                    throw new InvalidOperationException(
-                        "ServiceOptions:KestrelOptions:Password is only valid for PFX certificates; omit it when using KeyPath.");
-                }
-
-                LoadPem(path, keyPath);
-            }
-            else
-            {
-                if (string.IsNullOrWhiteSpace(password))
-                {
-                    throw new InvalidOperationException(
-                        "A password is required for PFX certificates at ServiceOptions:KestrelOptions:Password.");
-                }
-
-                LoadPfx(path, password);
-            }
-        }
-        catch
-        {
-            Dispose();
-            throw;
-        }
+        using CertificateFiles files = CertificateFiles.Read(section);
+        initial = current = new Generation(CertificateSnapshot.Load(files));
     }
 
     public void Configure(KestrelServerOptions options)
     {
         ArgumentNullException.ThrowIfNull(options);
-
-        if (ServerCertificate is null)
-        {
-            throw new InvalidOperationException(
-                "ConfigureTransactionProcessingHttps must be applied before Kestrel starts.");
-        }
-
         options.ConfigureHttpsDefaults(https =>
         {
-            https.ServerCertificate = ServerCertificate;
-            https.ServerCertificateChain = Chain;
+            https.ServerCertificate = initial.Snapshot.Leaf;
+            https.ServerCertificateChain = initial.Snapshot.Chain;
+            if (ReloadEnabled)
+            {
+                var previous = https.OnAuthenticate;
+                https.OnAuthenticate = (connection, ssl) =>
+                {
+                    previous?.Invoke(connection, ssl);
+                    // Leave explicitly configured endpoint certificates and selectors alone.
+                    if (!ReferenceEquals(ssl.ServerCertificate, initial.Snapshot.Leaf) ||
+                        ssl.ServerCertificateSelectionCallback is not null)
+                    {
+                        return;
+                    }
+
+                    Acquire(connection, ssl);
+                };
+            }
         });
+    }
+
+    internal bool IsDue(DateTimeOffset now) => Expires - now <= ReloadBeforeExpiry;
+
+    internal void TryReloadIfDue(DateTimeOffset now, ILogger logger)
+    {
+        Generation expected;
+        DateTimeOffset expiry;
+        string fingerprint;
+        lock (gate)
+        {
+            if (disposed || !ReloadEnabled || current.Snapshot.Expires - now > ReloadBeforeExpiry)
+            {
+                return;
+            }
+
+            expected = current;
+            expiry = current.Snapshot.Expires;
+            fingerprint = current.Snapshot.Fingerprint;
+        }
+
+        CertificateSnapshot? candidate = null;
+        try
+        {
+            using CertificateFiles files = CertificateFiles.Read(configuration);
+            if (files.Fingerprint == fingerprint)
+            {
+                return;
+            }
+
+            candidate = CertificateSnapshot.Load(files, validateCompletePem: true);
+            candidate.ValidateReplacement(now);
+            if (candidate.Expires <= expiry)
+            {
+                logger.LogWarning("TLS replacement does not extend the active certificate expiry {Expiry}.", expiry);
+                return;
+            }
+
+            lock (gate)
+            {
+                if (disposed || !ReferenceEquals(current, expected)) return;
+                Generation retired = current;
+                current = new Generation(candidate);
+                candidate = null;
+                retired.Retired = true;
+                ReleaseIfUnused(retired);
+                logger.LogInformation("TLS certificate rotated successfully. Thumbprint {Thumbprint}, expiry {Expiry}.",
+                    current.Snapshot.Leaf.Thumbprint, current.Snapshot.Expires);
+            }
+        }
+        catch (Exception exception) when (exception is IOException or UnauthorizedAccessException or
+            System.Security.Cryptography.CryptographicException or InvalidOperationException or ArgumentException or FormatException or TimeoutException)
+        {
+            // Exception messages may include input supplied by a secret provider.
+            logger.LogWarning("TLS certificate reload failed ({FailureType}); retaining the active certificate until a valid replacement is available.",
+                exception.GetType().Name);
+        }
+        finally
+        {
+            candidate?.Dispose();
+        }
+    }
+
+    private void Acquire(ConnectionContext connection, System.Net.Security.SslServerAuthenticationOptions ssl)
+    {
+        lock (gate)
+        {
+            ObjectDisposedException.ThrowIf(disposed, this);
+            IConnectionCompleteFeature completion = connection.Features.Get<IConnectionCompleteFeature>()
+                ?? throw new InvalidOperationException("Kestrel connection completion is required for TLS rotation.");
+            Generation selected = current;
+            selected.Connections++;
+            try
+            {
+                ssl.ServerCertificate = null;
+                ssl.ServerCertificateContext = selected.Snapshot.Context;
+                completion.OnCompleted(_ =>
+                {
+                    lock (gate)
+                    {
+                        selected.Connections--;
+                        ReleaseIfUnused(selected);
+                    }
+
+                    return Task.CompletedTask;
+                }, selected);
+            }
+            catch
+            {
+                selected.Connections--;
+                throw;
+            }
+        }
+    }
+
+    private void ReleaseIfUnused(Generation generation)
+    {
+        // Kestrel retains the initial context for the lifetime of its HTTPS middleware.
+        if (generation.Retired && generation.Connections == 0 && !generation.Disposed &&
+            (disposed || !ReferenceEquals(generation, initial)))
+        {
+            generation.Snapshot.Dispose();
+            generation.Disposed = true;
+        }
     }
 
     public void Dispose()
     {
-        if (disposed)
+        lock (gate)
         {
-            return;
-        }
-
-        disposed = true;
-        foreach (X509Certificate2 certificate in certificates)
-        {
-            certificate.Dispose();
-        }
-
-        certificates.Clear();
-        Chain.Clear();
-        ServerCertificate = null;
-    }
-
-    private void LoadPfx(string path, string password)
-    {
-        if (!File.Exists(path))
-        {
-            throw new FileNotFoundException($"The HTTPS PFX certificate file was not found: '{path}'.", path);
-        }
-
-        X509Certificate2Collection imported = X509CertificateLoader.LoadPkcs12CollectionFromFile(
-            path,
-            password,
-            GetKeyStorageFlags());
-
-        X509Certificate2[] serverCertificates = imported.Cast<X509Certificate2>()
-            .Where(certificate => certificate.HasPrivateKey)
-            .ToArray();
-
-        if (serverCertificates.Length != 1)
-        {
-            foreach (X509Certificate2 certificate in imported)
-            {
-                certificate.Dispose();
-            }
-
-            throw new InvalidOperationException(
-                $"The PFX at '{path}' must contain exactly one certificate with a private key.");
-        }
-
-        ServerCertificate = serverCertificates[0];
-        certificates.Add(ServerCertificate);
-        foreach (X509Certificate2 certificate in imported)
-        {
-            if (!ReferenceEquals(certificate, ServerCertificate))
-            {
-                Chain.Add(certificate);
-                certificates.Add(certificate);
-            }
+            if (disposed) return;
+            disposed = true;
+            current.Retired = true;
+            initial.Retired = true;
+            ReleaseIfUnused(current);
+            ReleaseIfUnused(initial);
         }
     }
-
-    private void LoadPem(string certificatePath, string keyPath)
-    {
-        if (!File.Exists(certificatePath))
-        {
-            throw new FileNotFoundException($"The HTTPS PEM certificate file was not found: '{certificatePath}'.", certificatePath);
-        }
-
-        if (!File.Exists(keyPath))
-        {
-            throw new FileNotFoundException($"The HTTPS PEM private-key file was not found: '{keyPath}'.", keyPath);
-        }
-
-        string pemContent = File.ReadAllText(certificatePath);
-        var imported = new X509Certificate2Collection();
-        foreach (Match match in Regex.Matches(
-            pemContent,
-            "-----BEGIN CERTIFICATE-----\\s*(?<data>[A-Za-z0-9+/=\\s]+?)\\s*-----END CERTIFICATE-----",
-            RegexOptions.CultureInvariant,
-            PemRegexTimeout))
-        {
-            string base64 = Regex.Replace(
-                match.Groups["data"].Value,
-                "\\s",
-                string.Empty,
-                RegexOptions.CultureInvariant,
-                PemRegexTimeout);
-            imported.Add(X509CertificateLoader.LoadCertificate(Convert.FromBase64String(base64)));
-        }
-
-        X509Certificate2? serverCertificate = null;
-
-        try
-        {
-            if (imported.Count == 0)
-            {
-                throw new InvalidOperationException(
-                    $"The PEM certificate file '{certificatePath}' contains no CERTIFICATE blocks.");
-            }
-
-            serverCertificate = X509Certificate2.CreateFromPem(
-                imported[0].ExportCertificatePem(),
-                File.ReadAllText(keyPath));
-            if (OperatingSystem.IsWindows())
-            {
-                string temporaryPassword = Convert.ToHexString(RandomNumberGenerator.GetBytes(32));
-                byte[] temporaryPfx = serverCertificate.Export(X509ContentType.Pkcs12, temporaryPassword);
-                X509Certificate2 persistedCertificate = X509CertificateLoader.LoadPkcs12(
-                    temporaryPfx,
-                    temporaryPassword,
-                    X509KeyStorageFlags.UserKeySet);
-                serverCertificate.Dispose();
-                serverCertificate = persistedCertificate;
-            }
-            if (!imported.Cast<X509Certificate2>().Any(certificate =>
-                certificate.RawData.AsSpan().SequenceEqual(serverCertificate.RawData)))
-            {
-                throw new InvalidOperationException(
-                    $"The PEM certificate at '{certificatePath}' does not contain the certificate matching '{keyPath}'.");
-            }
-
-            ServerCertificate = serverCertificate;
-            certificates.Add(serverCertificate);
-            foreach (X509Certificate2 certificate in imported)
-            {
-                if (certificate.RawData.AsSpan().SequenceEqual(serverCertificate.RawData))
-                {
-                    certificate.Dispose();
-                    continue;
-                }
-
-                Chain.Add(certificate);
-                certificates.Add(certificate);
-            }
-        }
-        catch
-        {
-            serverCertificate?.Dispose();
-            foreach (X509Certificate2 certificate in imported)
-            {
-                if (!certificates.Contains(certificate))
-                {
-                    certificate.Dispose();
-                }
-            }
-
-            throw;
-        }
-    }
-
-    private static X509KeyStorageFlags GetKeyStorageFlags() => OperatingSystem.IsWindows()
-        ? X509KeyStorageFlags.UserKeySet
-        : X509KeyStorageFlags.EphemeralKeySet;
 }

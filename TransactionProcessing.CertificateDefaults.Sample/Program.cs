@@ -1,6 +1,7 @@
 using TransactionProcessing.CertificateDefaults;
 
 WebApplicationBuilder builder = WebApplication.CreateBuilder(args);
+// Enable live rotation with ServiceOptions:KestrelOptions:ReloadEnabled.
 builder.WebHost.ConfigureTransactionProcessingHttps();
 
 builder.Services.AddHttpClient("SecurityService", client =>

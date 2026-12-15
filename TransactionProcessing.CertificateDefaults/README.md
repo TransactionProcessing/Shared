@@ -44,6 +44,23 @@ Use ordinary IHttpClientFactory registration, such as AddHttpClient. The client 
 
 ## Rotation
 
-After renewing a certificate, atomically replace the deployed certificate files, update the password secret if needed, and restart the service. The new certificate is loaded when Kestrel starts. Live certificate reload is not provided by this package.
+Live rotation is opt-in. Add these settings under `ServiceOptions:KestrelOptions`.
+
+~~~json
+{
+  "ReloadEnabled": true,
+  "ReloadBeforeExpiry": "01:00:00"
+}
+~~~
+
+`ReloadEnabled` defaults to `false`. `ReloadBeforeExpiry` is a positive .NET time span and defaults to one hour. Existing `Path`, `Password` and `KeyPath` settings are unchanged.
+
+When the active certificate enters the expiry window, the service checks the configured files every five seconds. It accepts a currently valid certificate with a matching private key, a verified supplied chain and a later expiry. File changes outside the window are ignored. Failed attempts retain the active certificate and retry, including after expiry. Once a replacement is accepted, the next window is based on its expiry.
+
+Renew certificates externally and mount the replacement at the configured paths. Atomically replace the PFX, or switch a directory symlink containing both the PEM full chain and key. If the PFX password changes, update the configuration provider before or alongside the file replacement. The provider must support refreshing its value in the running process. Environment variables generally require a restart to change.
+
+Monitor reload warnings and certificate expiry. If no valid renewal arrives before expiry, new client handshakes can fail certificate validation. Existing connections remain usable. TLS session resumption can retain the authentication state of an earlier session.
+
+Rotation applies to Kestrel's shared HTTPS defaults over HTTP/1.1 and HTTP/2. Explicit endpoint certificates retain their own configuration. HTTP/3 does not support the `OnAuthenticate` callback used for rotation. Configure endpoints to use HTTP/1.1 or HTTP/2 when enabling rotation. Platform TLS and key-storage support also depends on the host OS.
 
 A minimal runnable host is in TransactionProcessing.CertificateDefaults.Sample.
