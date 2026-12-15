@@ -21,6 +21,11 @@ public class DockerHelperStartupPlanTests
 {
     private sealed class InspectableDockerHelper : TestDockerHelper
     {
+        public static bool RequiresConfigurationServiceAddressForTesting(DockerServices service)
+        {
+            return BaseDockerHelper.RequiresConfigurationServiceAddress(service);
+        }
+
         public string GetConnectionStringForTesting(string databaseName)
         {
             return this.SetConnectionString(databaseName);
@@ -110,6 +115,16 @@ public class DockerHelperStartupPlanTests
         {
             throw new InvalidOperationException("projection creation failed");
         }
+    }
+
+    [Test]
+    [TestCase(DockerServices.KurrentDb, false)]
+    [TestCase(DockerServices.SqlServer, false)]
+    [TestCase(DockerServices.CallbackHandler, true)]
+    [TestCase(DockerServices.SecurityService, true)]
+    public void Configuration_service_address_is_only_added_to_application_containers(DockerServices service, bool expected)
+    {
+        InspectableDockerHelper.RequiresConfigurationServiceAddressForTesting(service).ShouldBe(expected);
     }
 
     [Test]
