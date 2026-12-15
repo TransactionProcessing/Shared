@@ -1346,7 +1346,7 @@ public abstract class BaseDockerHelper{
                 if (RequiresConfigurationServiceAddress(dockerService))
                 {
                     containerBuilder = containerBuilder.WithEnvironment(
-                        "ConfigurationService:BaseAddress",
+                        "CONFIG_SERVICE_URL",
                         $"https://{this.ConfigServiceContainerName}:{DockerPorts.ConfigServiceDockerPort}");
                 }
 
