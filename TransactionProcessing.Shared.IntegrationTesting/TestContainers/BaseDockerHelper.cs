@@ -1321,6 +1321,9 @@ public abstract class BaseDockerHelper{
             : requiredServices;
     }
 
+    protected static Boolean RequiresConfigurationServiceAddress(DockerServices service) =>
+        service != DockerServices.KurrentDb && service != DockerServices.SqlServer;
+
     protected async Task<IContainer> StartContainer2(
         Func<ContainerBuilder> buildContainerFunc,
         List<INetwork> networkServices,
@@ -1339,10 +1342,13 @@ public abstract class BaseDockerHelper{
             await Retry.For(async cancellationToken =>
             {
                 containerStarted = false;
-                ContainerBuilder containerBuilder = buildContainerFunc()
-                    .WithEnvironment(
-                        "ConfigurationService:BaseAddress",
+                ContainerBuilder containerBuilder = buildContainerFunc();
+                if (RequiresConfigurationServiceAddress(dockerService))
+                {
+                    containerBuilder = containerBuilder.WithEnvironment(
+                        "CONFIG_SERVICE_URL",
                         $"https://{this.ConfigServiceContainerName}:{DockerPorts.ConfigServiceDockerPort}");
+                }
 
                 foreach (INetwork networkService in networkServices) {
                     containerBuilder = containerBuilder.WithNetwork(networkService);

@@ -28,8 +28,16 @@ public static class CertificateDefaultsExtensions
         webHostBuilder.ConfigureServices((context, services) =>
         {
             certificateSet.Load(context.Configuration.GetSection("ServiceOptions:KestrelOptions"));
+            services.AddSingleton(certificateSet);
             services.AddSingleton<IHostedService>(serviceProvider =>
                 new CertificateLifetimeService(serviceProvider.GetRequiredService<IHostApplicationLifetime>(), certificateSet));
+            if (certificateSet.ReloadEnabled)
+            {
+                services.AddSingleton<IHostedService>(serviceProvider => new CertificateReloadService(
+                    certificateSet,
+                    serviceProvider.GetService<TimeProvider>() ?? TimeProvider.System,
+                    serviceProvider.GetRequiredService<Microsoft.Extensions.Logging.ILogger<CertificateReloadService>>()));
+            }
         });
         webHostBuilder.ConfigureKestrel((_, options) =>
         {
