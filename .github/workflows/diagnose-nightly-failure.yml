@@ -1,5 +1,3 @@
-diagnose-nightly-failure.yml
-
 name: Diagnose nightly build issue
 
 on:
