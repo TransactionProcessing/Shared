@@ -121,9 +121,8 @@ internal sealed class KestrelCertificateSet : IDisposable
         catch (Exception exception) when (exception is IOException or UnauthorizedAccessException or
             System.Security.Cryptography.CryptographicException or InvalidOperationException or ArgumentException or FormatException or TimeoutException)
         {
-            // Exception messages may include input supplied by a secret provider.
-            logger.LogWarning("TLS certificate reload failed ({FailureType}); retaining the active certificate until a valid replacement is available.",
-                exception.GetType().Name);
+            logger.LogWarning("TLS certificate reload failed ({FailureType}): {FailureMessage}; retaining the active certificate until a valid replacement is available.",
+                exception.GetType().Name, exception.Message);
         }
         finally
         {
