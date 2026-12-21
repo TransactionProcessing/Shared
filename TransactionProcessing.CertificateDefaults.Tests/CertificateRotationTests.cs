@@ -15,6 +15,47 @@ namespace TransactionProcessing.CertificateDefaults.Tests;
 
 public sealed class CertificateRotationTests
 {
+    [Fact]
+    public async Task Rotation_accepts_a_pfx_with_identical_duplicate_intermediates()
+    {
+        using var original = new TestCertificates(DateTimeOffset.UtcNow.AddMinutes(20));
+        using var replacement = new TestCertificates();
+        await using WebApplication app = await Start(original, false, TimeProvider.System, enabled: true);
+        var certificates = app.Services.GetRequiredService<KestrelCertificateSet>();
+
+        using X509Certificate2 intermediate = X509CertificateLoader.LoadCertificate(replacement.Intermediate.RawData);
+        using X509Certificate2 duplicate = X509CertificateLoader.LoadCertificate(replacement.Intermediate.RawData);
+        var chain = new X509Certificate2Collection { replacement.Leaf, intermediate, duplicate };
+        byte[] pfx = chain.Export(X509ContentType.Pkcs12, original.Password)!;
+        File.WriteAllBytes(original.PfxPath + ".new", pfx);
+        File.Move(original.PfxPath + ".new", original.PfxPath, overwrite: true);
+
+        IConfigurationRoot settings = new ConfigurationBuilder().AddInMemoryCollection(
+            new Dictionary<string, string?>
+            {
+                ["TLS:Path"] = original.PfxPath,
+                ["TLS:Password"] = original.Password
+            }).Build();
+        using (CertificateFiles files = CertificateFiles.Read(settings.GetSection("TLS")))
+        using (CertificateSnapshot snapshot = CertificateSnapshot.Load(files))
+        {
+            snapshot.Chain.Count.ShouldBe(1);
+            snapshot.ValidateReplacement(DateTimeOffset.UtcNow);
+            snapshot.Context.IntermediateCertificates.Count.ShouldBe(1);
+        }
+
+        certificates.TryReloadIfDue(DateTimeOffset.UtcNow, NullLogger.Instance);
+        certificates.Expires.ShouldBe(new DateTimeOffset(replacement.Leaf.NotAfter.ToUniversalTime()));
+        // This test pins the leaf to verify selection independently of OS chain stores.
+        // The integration tests separately verify the served chain and trust.
+        using var handler = new SocketsHttpHandler { UseProxy = false };
+        handler.SslOptions.RemoteCertificateValidationCallback = (_, certificate, _, _) =>
+            certificate?.GetCertHashString() == replacement.Leaf.Thumbprint;
+        using var probe = new HttpClient(handler);
+        (await probe.GetStringAsync(Address(app), TestContext.Current.CancellationToken)).ShouldBe("ready");
+        await app.StopAsync(TestContext.Current.CancellationToken);
+    }
+
     [Theory]
     [InlineData(false)]
     [InlineData(true)]
