@@ -83,6 +83,23 @@ internal sealed class CertificateSnapshot : IDisposable
                 imported.Remove(leaf);
             }
 
+            // Some PKCS#12 exporters include the issuing CA both automatically and
+            // through an explicit CA argument. Collapse identical certificates before
+            // ordering the chain, while preserving distinct certificates with the
+            // same subject so ambiguous issuer links are still rejected.
+            for (int i = imported.Count - 1; i >= 0; i--)
+            {
+                for (int j = 0; j < i; j++)
+                {
+                    if (imported[i].RawData.AsSpan().SequenceEqual(imported[j].RawData))
+                    {
+                        imported[i].Dispose();
+                        imported.RemoveAt(i);
+                        break;
+                    }
+                }
+            }
+
             return new CertificateSnapshot(leaf, imported, files.Fingerprint);
         }
         catch
