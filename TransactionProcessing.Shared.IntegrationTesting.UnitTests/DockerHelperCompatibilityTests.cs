@@ -8,6 +8,8 @@ public class DockerHelperCompatibilityTests
 {
     private sealed class InspectableHelper : DockerHelper
     {
+        public override Task CreateSubscriptions(CancellationToken cancellationToken) => Task.CompletedTask;
+
         public int? GetRequestedPort(ContainerType type) =>
             this.HostPorts.TryGetValue(type, out int port) ? port : null;
 
@@ -17,6 +19,8 @@ public class DockerHelperCompatibilityTests
 
     private sealed class CustomVariablesHelper : DockerHelper
     {
+        public override Task CreateSubscriptions(CancellationToken cancellationToken) => Task.CompletedTask;
+
         public override Dictionary<string, string> GetAdditionalVariables(ContainerType containerType)
         {
             Dictionary<string, string> variables = base.GetAdditionalVariables(containerType);
