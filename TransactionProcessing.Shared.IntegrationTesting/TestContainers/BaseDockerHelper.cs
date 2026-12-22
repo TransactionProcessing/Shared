@@ -28,6 +28,7 @@ using System.Threading;
 using System.Threading.Tasks;
 
 public abstract class BaseDockerHelper{
+    private const String UnsupportedContainerTypeMessage = "Unsupported container type.";
 
     public Boolean SkipHealthChecks;
 
@@ -306,7 +307,7 @@ public abstract class BaseDockerHelper{
     public void SetHostPort(ContainerType key, Int32 hostPort)
     {
         if (!DockerServiceCatalog.TryGet(key, out _))
-            throw new ArgumentOutOfRangeException(nameof(key), key, "Unsupported container type.");
+            throw new ArgumentOutOfRangeException(nameof(key), key, UnsupportedContainerTypeMessage);
         if (hostPort is < 0 or > 65535)
             throw new ArgumentOutOfRangeException(nameof(hostPort), hostPort, "Port must be between 0 and 65535.");
 
@@ -319,7 +320,7 @@ public abstract class BaseDockerHelper{
     public void SetImageDetails(ContainerType key, (String imageName, Boolean useLatest) newDetails)
     {
         if (!DockerServiceCatalog.TryGet(key, out _))
-            throw new ArgumentOutOfRangeException(nameof(key), key, "Unsupported container type.");
+            throw new ArgumentOutOfRangeException(nameof(key), key, UnsupportedContainerTypeMessage);
         if (String.IsNullOrWhiteSpace(newDetails.imageName) || newDetails.imageName.Any(Char.IsWhiteSpace))
             throw new ArgumentException("Image name must be nonempty and contain no whitespace.", nameof(newDetails));
 
@@ -1406,7 +1407,7 @@ public abstract class BaseDockerHelper{
     {
         if (!DockerServiceCatalog.TryGet(type, out DockerServiceMetadata? service) || service is null)
         {
-            throw new ArgumentOutOfRangeException(nameof(type), type, "Unsupported container type.");
+            throw new ArgumentOutOfRangeException(nameof(type), type, UnsupportedContainerTypeMessage);
         }
 
         Int32 port = startedContainer.GetMappedPublicPort(service.ContainerPort);
@@ -1430,7 +1431,7 @@ public abstract class BaseDockerHelper{
             case ContainerType.SqlServer: this.SqlServerPort = port; break;
             case ContainerType.EstateReporting: this.EstateReportingPort = port; break;
             case ContainerType.SubscriptionService: this.SubscriptionServicePort = port; break;
-            default: throw new ArgumentOutOfRangeException(nameof(type), type, "Unsupported container type.");
+            default: throw new ArgumentOutOfRangeException(nameof(type), type, UnsupportedContainerTypeMessage);
         }
     }
     
