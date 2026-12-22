@@ -719,12 +719,22 @@ public abstract class BaseDockerHelper{
         Dictionary<String, String> environmentVariables = new();
         environmentVariables.Add("ConnectionStrings:TestBankReadModel", this.SetConnectionString("TestBankReadModel", this.UseSecureSqlServerDatabase));
         environmentVariables.Add("ConnectionStrings:PataPawaReadModel", this.SetConnectionString("PataPawaReadModel", this.UseSecureSqlServerDatabase));
+        environmentVariables.Add("ConnectionStrings:AgencyBankingReadModel", this.SetConnectionString("AgencyBankingReadModel", this.UseSecureSqlServerDatabase));
         environmentVariables.Add("ASPNETCORE_ENVIRONMENT","IntegrationTest");
 
         environmentVariables = this.BuildEnvironmentVariables(ContainerType.TestHost, environmentVariables);
+        if (!this.UseHttpsForTestHost)
+        {
+            environmentVariables["urls"] = $"http://*:{DockerPorts.TestHostPort}";
+            return this.CreateContainerBuilder(ContainerType.TestHost, this.TestHostContainerName, environmentVariables)
+                .MountHostFolder(this.HostTraceFolder);
+        }
         return this.CreateApplicationContainerBuilder(
             ContainerType.TestHost, this.TestHostContainerName, environmentVariables);
     }
+
+    /// <summary>Set to false for scenarios using the HTTP TestHosts endpoint.</summary>
+    protected virtual Boolean UseHttpsForTestHost => true;
 
     public virtual ContainerBuilder SetupEstateReportingContainer()
     {
@@ -1013,8 +1023,12 @@ public abstract class BaseDockerHelper{
         }
     }
     
+    protected virtual Int32? KurrentDbConnectionDeadlineMilliseconds => null;
+
     protected virtual String GenerateKurrentDbConnectionString(String userName = "admin", String password = "changeit"){
         String eventStoreAddress = $"esdb://{userName}:{password}@{this.KurrentDbContainerName}:{DockerPorts.KurrentDbHttpDockerPort}?tls=false";
+        if (this.KurrentDbConnectionDeadlineMilliseconds is Int32 deadline)
+            eventStoreAddress += $"&defaultDeadline={deadline.ToString(System.Globalization.CultureInfo.InvariantCulture)}";
 
         return eventStoreAddress;
     }
@@ -1245,7 +1259,9 @@ public abstract class BaseDockerHelper{
         service != DockerServices.KurrentDb && service != DockerServices.SqlServer;
 
     protected virtual DockerReadiness GetReadinessPolicy(DockerServices service) =>
-        DockerServiceCatalog.Get(service).Readiness;
+        service == DockerServices.TestHost && !this.UseHttpsForTestHost
+            ? DockerReadiness.HttpHealth
+            : DockerServiceCatalog.Get(service).Readiness;
 
     internal DockerReadiness ResolveReadinessPolicy(DockerServices service, Boolean skipHealthChecks)
     {

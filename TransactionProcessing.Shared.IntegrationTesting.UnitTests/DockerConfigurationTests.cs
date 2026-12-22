@@ -32,6 +32,39 @@ public class DockerConfigurationTests
             this.BindHostPort(new ContainerBuilder("hello-world"), type, containerPort);
     }
 
+    private sealed class HttpTestHostHelper : DockerHelper
+    {
+        public HttpTestHostHelper() => this.Logger = TransactionProcessing.Shared.Logger.NullLogger.Instance;
+
+        protected override Boolean UseHttpsForTestHost => false;
+        protected override Int32? KurrentDbConnectionDeadlineMilliseconds => 240000;
+        public override Task CreateSubscriptions(CancellationToken cancellationToken) => Task.CompletedTask;
+        public DockerReadiness Readiness => this.ResolveReadinessPolicy(DockerServices.TestHost, false);
+        public string ConnectionString => this.GenerateKurrentDbConnectionString();
+        public ContainerBuilder BuildTestHost()
+        {
+            this.HostTraceFolder = Path.GetTempPath();
+            this.SetupContainerNames();
+            return this.SetupTestHostContainer();
+        }
+    }
+
+    [Fact]
+    public void Http_test_host_uses_matching_readiness_and_preserves_connection_settings()
+    {
+        HttpTestHostHelper helper = new();
+        ContainerBuilder builder = helper.BuildTestHost();
+        PropertyInfo property = typeof(ContainerBuilder).GetProperty(
+            "DockerResourceConfiguration", BindingFlags.Instance | BindingFlags.NonPublic | BindingFlags.Public | BindingFlags.DeclaredOnly)!;
+        IContainerConfiguration configuration = Assert.IsAssignableFrom<IContainerConfiguration>(property.GetValue(builder));
+
+        Assert.Equal(DockerReadiness.HttpHealth, helper.Readiness);
+        Assert.Contains("http://*:9000", configuration.Environments["urls"]);
+        Assert.Contains("ConnectionStrings:AgencyBankingReadModel", configuration.Environments.Keys);
+        Assert.DoesNotContain("ServiceOptions:KestrelOptions:Path", configuration.Environments.Keys);
+        Assert.EndsWith("?tls=false&defaultDeadline=240000", helper.ConnectionString);
+    }
+
     [Fact]
     public void EnvironmentLayersFollowPrecedenceAndLeaveInputsUnchanged()
     {
