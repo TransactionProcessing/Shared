@@ -1245,6 +1245,8 @@ public abstract class BaseDockerHelper{
                         break;
                     case DockerReadiness.None:
                         break;
+                    default:
+                        throw new ArgumentOutOfRangeException(nameof(readiness), readiness, "Unknown readiness policy.");
                 }
             }
 
