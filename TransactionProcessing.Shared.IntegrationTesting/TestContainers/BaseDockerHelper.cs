@@ -719,12 +719,25 @@ public abstract class BaseDockerHelper{
         Dictionary<String, String> environmentVariables = new();
         environmentVariables.Add("ConnectionStrings:TestBankReadModel", this.SetConnectionString("TestBankReadModel", this.UseSecureSqlServerDatabase));
         environmentVariables.Add("ConnectionStrings:PataPawaReadModel", this.SetConnectionString("PataPawaReadModel", this.UseSecureSqlServerDatabase));
+        environmentVariables.Add("ConnectionStrings:AgencyBankingReadModel", this.SetConnectionString("AgencyBankingReadModel", this.UseSecureSqlServerDatabase));
         environmentVariables.Add("ASPNETCORE_ENVIRONMENT","IntegrationTest");
 
         environmentVariables = this.BuildEnvironmentVariables(ContainerType.TestHost, environmentVariables);
+        if (!this.UseHttpsForTestHost)
+        {
+            // HTTP is explicitly selected for integration test hosts.
+#pragma warning disable S5332
+            environmentVariables["urls"] = $"http://*:{DockerPorts.TestHostPort}";
+#pragma warning restore S5332
+            return this.CreateContainerBuilder(ContainerType.TestHost, this.TestHostContainerName, environmentVariables)
+                .MountHostFolder(this.HostTraceFolder);
+        }
         return this.CreateApplicationContainerBuilder(
             ContainerType.TestHost, this.TestHostContainerName, environmentVariables);
     }
+
+    /// <summary>Set to false for scenarios using the HTTP TestHosts endpoint.</summary>
+    protected virtual Boolean UseHttpsForTestHost => true;
 
     public virtual ContainerBuilder SetupEstateReportingContainer()
     {
@@ -760,10 +773,11 @@ public abstract class BaseDockerHelper{
 
         Dictionary<String, String> environmentVariables = new();
         environmentVariables.Add("AppSettings:SubscriptionFilter","TransactionProcessor");
-        environmentVariables.Add("OperatorConfiguration:Safaricom:Url", $"https://{this.TestHostContainerName}:{DockerPorts.TestHostPort}/api/safaricom");
-        environmentVariables.Add($"OperatorConfiguration:PataPawaPostPay:Url", $"https://{this.TestHostContainerName}:{DockerPorts.TestHostPort}/PataPawaPostPayService/basichttp");
-        environmentVariables.Add($"OperatorConfiguration:PataPawaPrePay:Url", $"https://{this.TestHostContainerName}:{DockerPorts.TestHostPort}/api/patapawaprepay");
-        environmentVariables.Add($"OperatorConfiguration:AgencyBanking:Url", $"https://{this.TestHostContainerName}:{DockerPorts.TestHostPort}/api/agencybanking");
+        String testHostScheme = this.UseHttpsForTestHost ? Uri.UriSchemeHttps : Uri.UriSchemeHttp;
+        environmentVariables.Add("OperatorConfiguration:Safaricom:Url", $"{testHostScheme}://{this.TestHostContainerName}:{DockerPorts.TestHostPort}/api/safaricom");
+        environmentVariables.Add($"OperatorConfiguration:PataPawaPostPay:Url", $"{testHostScheme}://{this.TestHostContainerName}:{DockerPorts.TestHostPort}/PataPawaPostPayService/basichttp");
+        environmentVariables.Add($"OperatorConfiguration:PataPawaPrePay:Url", $"{testHostScheme}://{this.TestHostContainerName}:{DockerPorts.TestHostPort}/api/patapawaprepay");
+        environmentVariables.Add($"OperatorConfiguration:AgencyBanking:Url", $"{testHostScheme}://{this.TestHostContainerName}:{DockerPorts.TestHostPort}/api/agencybanking");
         environmentVariables.Add("ConnectionStrings:TransactionProcessorReadModel", this.SetConnectionString("TransactionProcessorReadModel", this.UseSecureSqlServerDatabase));
 
         environmentVariables = this.BuildEnvironmentVariables(ContainerType.TransactionProcessor, environmentVariables);
@@ -908,7 +922,7 @@ public abstract class BaseDockerHelper{
             $"SQL Server did not accept a connection after {maxRetries} attempts.", lastException);
     }
     protected async Task DoEventStoreHealthCheck(CancellationToken cancellationToken){
-        String scheme = this.IsSecureKurrentDb ? "https" : "http";
+        String scheme = this.IsSecureKurrentDb ? Uri.UriSchemeHttps : Uri.UriSchemeHttp;
         foreach (String endpoint in new[] { "ping", "info" })
         {
             String url = $"{scheme}://127.0.0.1:{this.KurrentDbHttpPort}/{endpoint}";
@@ -950,7 +964,7 @@ public abstract class BaseDockerHelper{
     protected async Task DoHealthCheck(
         ContainerType containerType,
         CancellationToken cancellationToken) =>
-        await this.DoHttpHealthCheck(containerType, "https", cancellationToken).ConfigureAwait(false);
+        await this.DoHttpHealthCheck(containerType, Uri.UriSchemeHttps, cancellationToken).ConfigureAwait(false);
 
     protected async Task DoHttpHealthCheck(
         ContainerType containerType,
@@ -962,7 +976,7 @@ public abstract class BaseDockerHelper{
             return;
         }
 
-        if (scheme != "http" && scheme != "https")
+        if (scheme != Uri.UriSchemeHttp && scheme != Uri.UriSchemeHttps)
             throw new ArgumentException("Health check scheme must be http or https.", nameof(scheme));
 
         Int32 hostPort = this.GetHostPort(containerType) ?? 0;
@@ -1013,8 +1027,12 @@ public abstract class BaseDockerHelper{
         }
     }
     
+    protected virtual Int32? KurrentDbConnectionDeadlineMilliseconds => null;
+
     protected virtual String GenerateKurrentDbConnectionString(String userName = "admin", String password = "changeit"){
         String eventStoreAddress = $"esdb://{userName}:{password}@{this.KurrentDbContainerName}:{DockerPorts.KurrentDbHttpDockerPort}?tls=false";
+        if (this.KurrentDbConnectionDeadlineMilliseconds is Int32 deadline)
+            eventStoreAddress += $"&defaultDeadline={deadline.ToString(System.Globalization.CultureInfo.InvariantCulture)}";
 
         return eventStoreAddress;
     }
@@ -1245,7 +1263,9 @@ public abstract class BaseDockerHelper{
         service != DockerServices.KurrentDb && service != DockerServices.SqlServer;
 
     protected virtual DockerReadiness GetReadinessPolicy(DockerServices service) =>
-        DockerServiceCatalog.Get(service).Readiness;
+        service == DockerServices.TestHost && !this.UseHttpsForTestHost
+            ? DockerReadiness.HttpHealth
+            : DockerServiceCatalog.Get(service).Readiness;
 
     internal DockerReadiness ResolveReadinessPolicy(DockerServices service, Boolean skipHealthChecks)
     {
@@ -1372,7 +1392,7 @@ public abstract class BaseDockerHelper{
                          await this.DoHealthCheck(type, cancellationToken);
                         break;
                     case DockerReadiness.HttpHealth:
-                        await this.DoHttpHealthCheck(type, "http", cancellationToken);
+                        await this.DoHttpHealthCheck(type, Uri.UriSchemeHttp, cancellationToken);
                         break;
                     case DockerReadiness.None:
                         break;
