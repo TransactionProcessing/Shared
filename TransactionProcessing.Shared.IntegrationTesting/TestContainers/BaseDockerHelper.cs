@@ -773,7 +773,7 @@ public abstract class BaseDockerHelper{
 
         Dictionary<String, String> environmentVariables = new();
         environmentVariables.Add("AppSettings:SubscriptionFilter","TransactionProcessor");
-        String testHostScheme = this.UseHttpsForTestHost ? "https" : "http";
+        String testHostScheme = this.UseHttpsForTestHost ? Uri.UriSchemeHttps : Uri.UriSchemeHttp;
         environmentVariables.Add("OperatorConfiguration:Safaricom:Url", $"{testHostScheme}://{this.TestHostContainerName}:{DockerPorts.TestHostPort}/api/safaricom");
         environmentVariables.Add($"OperatorConfiguration:PataPawaPostPay:Url", $"{testHostScheme}://{this.TestHostContainerName}:{DockerPorts.TestHostPort}/PataPawaPostPayService/basichttp");
         environmentVariables.Add($"OperatorConfiguration:PataPawaPrePay:Url", $"{testHostScheme}://{this.TestHostContainerName}:{DockerPorts.TestHostPort}/api/patapawaprepay");
@@ -922,7 +922,7 @@ public abstract class BaseDockerHelper{
             $"SQL Server did not accept a connection after {maxRetries} attempts.", lastException);
     }
     protected async Task DoEventStoreHealthCheck(CancellationToken cancellationToken){
-        String scheme = this.IsSecureKurrentDb ? "https" : "http";
+        String scheme = this.IsSecureKurrentDb ? Uri.UriSchemeHttps : Uri.UriSchemeHttp;
         foreach (String endpoint in new[] { "ping", "info" })
         {
             String url = $"{scheme}://127.0.0.1:{this.KurrentDbHttpPort}/{endpoint}";
@@ -964,7 +964,7 @@ public abstract class BaseDockerHelper{
     protected async Task DoHealthCheck(
         ContainerType containerType,
         CancellationToken cancellationToken) =>
-        await this.DoHttpHealthCheck(containerType, "https", cancellationToken).ConfigureAwait(false);
+        await this.DoHttpHealthCheck(containerType, Uri.UriSchemeHttps, cancellationToken).ConfigureAwait(false);
 
     protected async Task DoHttpHealthCheck(
         ContainerType containerType,
@@ -976,7 +976,7 @@ public abstract class BaseDockerHelper{
             return;
         }
 
-        if (scheme != "http" && scheme != "https")
+        if (scheme != Uri.UriSchemeHttp && scheme != Uri.UriSchemeHttps)
             throw new ArgumentException("Health check scheme must be http or https.", nameof(scheme));
 
         Int32 hostPort = this.GetHostPort(containerType) ?? 0;
@@ -1392,7 +1392,7 @@ public abstract class BaseDockerHelper{
                          await this.DoHealthCheck(type, cancellationToken);
                         break;
                     case DockerReadiness.HttpHealth:
-                        await this.DoHttpHealthCheck(type, "http", cancellationToken);
+                        await this.DoHttpHealthCheck(type, Uri.UriSchemeHttp, cancellationToken);
                         break;
                     case DockerReadiness.None:
                         break;
