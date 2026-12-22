@@ -17,7 +17,10 @@ public sealed class SqlServerTestRunFixture : IAsyncDisposable
 
     private readonly IContainer container;
     private readonly INetwork network;
-    private Boolean IsDisposed;
+    private Boolean containerDisposed;
+    private Boolean networkDeleted;
+    private Boolean networkDisposed;
+    private readonly SemaphoreSlim cleanupLock = new(1, 1);
 
     private SqlServerTestRunFixture(
         String runId,
@@ -52,6 +55,7 @@ public sealed class SqlServerTestRunFixture : IAsyncDisposable
 
     public static async Task<SqlServerTestRunFixture> StartAsync(CancellationToken cancellationToken = default)
     {
+        cancellationToken.ThrowIfCancellationRequested();
         String runId = Guid.NewGuid().ToString("N");
         DateTimeOffset startedAt = DateTimeOffset.Now;
         String containerName = $"shared-sqlserver-{runId}";
@@ -59,14 +63,30 @@ public sealed class SqlServerTestRunFixture : IAsyncDisposable
             .WithName($"shared-test-run-{runId}")
             .WithLabel("test-run-id", runId)
             .Build();
-        IContainer container = new ContainerBuilder(SqlServerImage)
-            .WithName(containerName)
-            .WithNetwork(network)
-            .WithNetworkAliases(containerName)
-            .WithEnvironment("ACCEPT_EULA", "Y")
-            .WithEnvironment("SA_PASSWORD", SqlServerPassword)
-            .WithPortBinding(DockerPorts.SqlServerDockerPort, true)
-            .Build();
+        IContainer container;
+        try
+        {
+            container = new ContainerBuilder(SqlServerImage)
+                .WithName(containerName)
+                .WithNetwork(network)
+                .WithNetworkAliases(containerName)
+                .WithEnvironment("ACCEPT_EULA", "Y")
+                .WithEnvironment("SA_PASSWORD", SqlServerPassword)
+                .WithPortBinding(DockerPorts.SqlServerDockerPort, true)
+                .Build();
+        }
+        catch (Exception startupException)
+        {
+            try
+            {
+                await network.DisposeAsync().ConfigureAwait(false);
+            }
+            catch (Exception cleanupException)
+            {
+                throw new AggregateException("SQL fixture creation and network cleanup failed.", startupException, cleanupException);
+            }
+            throw;
+        }
         SqlServerTestRunFixture fixture = new(runId, startedAt, containerName, container, network);
 
         try
@@ -96,44 +116,56 @@ public sealed class SqlServerTestRunFixture : IAsyncDisposable
 
     public async ValueTask DisposeAsync()
     {
-        if (this.IsDisposed)
-        {
-            return;
-        }
-
-        this.IsDisposed = true;
-        List<Exception> cleanupErrors = [];
-
+        await this.cleanupLock.WaitAsync().ConfigureAwait(false);
         try
         {
-            await this.container.DisposeAsync().ConfigureAwait(false);
-        }
-        catch (Exception exception)
-        {
-            cleanupErrors.Add(exception);
-        }
+            List<Exception> cleanupErrors = [];
+            if (!this.containerDisposed)
+            {
+                try
+                {
+                    await this.container.DisposeAsync().ConfigureAwait(false);
+                    this.containerDisposed = true;
+                }
+                catch (Exception exception)
+                {
+                    cleanupErrors.Add(exception);
+                }
+            }
 
-        try
-        {
-            await this.network.DeleteAsync(CancellationToken.None).ConfigureAwait(false);
-        }
-        catch (Exception exception)
-        {
-            cleanupErrors.Add(exception);
-        }
+            // The network must remain available while the container still needs cleanup.
+            if (this.containerDisposed && !this.networkDeleted)
+            {
+                try
+                {
+                    await this.network.DeleteAsync(CancellationToken.None).ConfigureAwait(false);
+                    this.networkDeleted = true;
+                }
+                catch (Exception exception)
+                {
+                    cleanupErrors.Add(exception);
+                }
+            }
 
-        try
-        {
-            await this.network.DisposeAsync().ConfigureAwait(false);
-        }
-        catch (Exception exception)
-        {
-            cleanupErrors.Add(exception);
-        }
+            if (this.networkDeleted && !this.networkDisposed)
+            {
+                try
+                {
+                    await this.network.DisposeAsync().ConfigureAwait(false);
+                    this.networkDisposed = true;
+                }
+                catch (Exception exception)
+                {
+                    cleanupErrors.Add(exception);
+                }
+            }
 
-        if (cleanupErrors.Count > 0)
+            if (cleanupErrors.Count > 0)
+                throw new AggregateException("Failed to clean up SQL Server test-run resources.", cleanupErrors);
+        }
+        finally
         {
-            throw new AggregateException("Failed to clean up SQL Server test-run resources.", cleanupErrors);
+            this.cleanupLock.Release();
         }
     }
 

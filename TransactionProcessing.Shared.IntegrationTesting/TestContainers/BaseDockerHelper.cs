@@ -103,6 +103,86 @@ public abstract class BaseDockerHelper{
 
     protected List<INetwork> TestNetworks;
 
+    private readonly HashSet<IContainer> borrowedContainers = new(ReferenceEqualityComparer.Instance);
+    private readonly HashSet<INetwork> borrowedNetworks = new(ReferenceEqualityComparer.Instance);
+    private readonly HashSet<IContainer> stoppedContainers = new(ReferenceEqualityComparer.Instance);
+    private readonly HashSet<INetwork> deletedNetworks = new(ReferenceEqualityComparer.Instance);
+
+    /// <summary>Registers a container as soon as it is built, before starting it.</summary>
+    protected void RegisterContainer(DockerServices service, IContainer container, DockerResourceOwnership ownership)
+    {
+        if (!Enum.IsDefined(ownership))
+            throw new ArgumentOutOfRangeException(nameof(ownership));
+        lock (this.ContainerStateLock)
+        {
+            this.Containers.Add((service, container));
+            if (ownership == DockerResourceOwnership.Borrowed)
+                this.borrowedContainers.Add(container);
+        }
+    }
+
+    /// <summary>Registers a scenario network. Borrowed networks are never deleted by the helper.</summary>
+    protected void RegisterNetwork(INetwork network, DockerResourceOwnership ownership)
+    {
+        if (!Enum.IsDefined(ownership))
+            throw new ArgumentOutOfRangeException(nameof(ownership));
+        lock (this.ContainerStateLock)
+        {
+            this.TestNetworks.Add(network);
+            if (ownership == DockerResourceOwnership.Borrowed)
+                this.borrowedNetworks.Add(network);
+        }
+    }
+
+    protected Boolean IsBorrowed(IContainer container) => this.borrowedContainers.Contains(container);
+    protected Boolean IsBorrowed(INetwork network) => this.borrowedNetworks.Contains(network);
+
+    // A failed start may leave a partially created container. Dispose handles its removal.
+    protected void MarkContainerForDisposal(IContainer container) => this.stoppedContainers.Add(container);
+
+    protected async Task CleanUpContainer(IContainer container)
+    {
+        if (!this.stoppedContainers.Contains(container))
+        {
+            await container.StopAsync(CancellationToken.None).ConfigureAwait(false);
+            this.stoppedContainers.Add(container);
+        }
+
+        await container.DisposeAsync().ConfigureAwait(false);
+        this.stoppedContainers.Remove(container);
+    }
+
+    protected async Task CleanUpNetwork(INetwork network)
+    {
+        if (!this.deletedNetworks.Contains(network))
+        {
+            await network.DeleteAsync(CancellationToken.None).ConfigureAwait(false);
+            this.deletedNetworks.Add(network);
+        }
+
+        await network.DisposeAsync().ConfigureAwait(false);
+        this.deletedNetworks.Remove(network);
+    }
+
+    /// <summary>Releases the helper's reference after the external owner has finished with the resource.</summary>
+    protected void ReleaseBorrowedContainer(IContainer container)
+    {
+        lock (this.ContainerStateLock)
+        {
+            if (this.borrowedContainers.Remove(container))
+                this.Containers.RemoveAll(entry => ReferenceEquals(entry.Item2, container));
+        }
+    }
+
+    protected void ReleaseBorrowedNetwork(INetwork network)
+    {
+        lock (this.ContainerStateLock)
+        {
+            if (this.borrowedNetworks.Remove(network))
+                this.TestNetworks.RemoveAll(entry => ReferenceEquals(entry, network));
+        }
+    }
+
     protected String TransactionProcessorAclContainerName;
     
     protected Int32 TransactionProcessorAclPort;
@@ -1161,12 +1241,29 @@ public abstract class BaseDockerHelper{
         CancellationToken cancellationToken) =>
         this.StartContainer2(buildContainerFunc, networkServices, dockerService, cancellationToken, this.SkipHealthChecks);
 
+    /// <summary>
+    /// Override for services whose reused containers are managed by an external owner.
+    /// Borrowed containers remain tracked until released with ReleaseBorrowedContainer.
+    /// </summary>
+    protected virtual DockerResourceOwnership GetContainerOwnership(DockerServices service) => DockerResourceOwnership.Owned;
+
     protected async Task<IContainer> StartContainer2(
         Func<ContainerBuilder> buildContainerFunc,
         List<INetwork> networkServices,
         DockerServices dockerService,
         CancellationToken cancellationToken,
-        Boolean skipHealthChecks){
+        Boolean skipHealthChecks) => await this.StartContainer2(
+            buildContainerFunc, networkServices, dockerService, cancellationToken, skipHealthChecks,
+            this.GetContainerOwnership(dockerService)).ConfigureAwait(false);
+
+    /// <summary>Use Borrowed for reused containers managed by an external owner.</summary>
+    protected async Task<IContainer> StartContainer2(
+        Func<ContainerBuilder> buildContainerFunc,
+        List<INetwork> networkServices,
+        DockerServices dockerService,
+        CancellationToken cancellationToken,
+        Boolean skipHealthChecks,
+        DockerResourceOwnership ownership){
         if ((this.RequiredDockerServices & dockerService) != dockerService)
         {
             return default;
@@ -1195,23 +1292,32 @@ public abstract class BaseDockerHelper{
                 }
 
                 builtContainer = containerBuilder.Build();
+                this.RegisterContainer(dockerService, builtContainer, ownership);
                 try
                 {
                     await builtContainer.StartAsync(cancellationToken);
                     containerStarted = true;
-
-                    lock (this.ContainerStateLock)
-                    {
-                        this.Containers.Add((dockerService, builtContainer));
-                    }
                 }
-                catch
+                catch (Exception startupException)
                 {
                     await this.CaptureContainerLogs(builtContainer, cancellationToken);
-                    await builtContainer.DisposeAsync();
+                    if (ownership == DockerResourceOwnership.Owned)
+                    {
+                        this.MarkContainerForDisposal(builtContainer);
+                        try
+                        {
+                            await this.CleanUpContainer(builtContainer).ConfigureAwait(false);
+                            lock (this.ContainerStateLock)
+                                this.Containers.RemoveAll(entry => ReferenceEquals(entry.Item2, builtContainer));
+                        }
+                        catch (Exception cleanupException)
+                        {
+                            throw new AggregateException("Container startup and cleanup failed.", startupException, cleanupException);
+                        }
+                    }
                     throw;
                 }
-            }, cancellationToken);
+            }, cancellationToken, exception => exception is not AggregateException && ownership == DockerResourceOwnership.Owned);
 
             this.Trace($"{dockerService} Container Started");
             
