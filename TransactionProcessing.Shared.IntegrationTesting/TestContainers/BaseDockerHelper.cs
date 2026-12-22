@@ -686,11 +686,11 @@ public abstract class BaseDockerHelper{
         return connectionString.ConnectionString;
     }
 
-    [Obsolete("Use CheckSqlConnectionAsync with a cancellation token instead.")]
+    [Obsolete("Use the CheckSqlConnection overload with a cancellation token instead.")]
     protected void CheckSqlConnection(IContainer databaseServerContainer) =>
-        this.CheckSqlConnectionAsync(databaseServerContainer, CancellationToken.None).GetAwaiter().GetResult();
+        this.CheckSqlConnection(databaseServerContainer, CancellationToken.None).GetAwaiter().GetResult();
 
-    protected async Task CheckSqlConnectionAsync(IContainer container, CancellationToken cancellationToken)
+    protected async Task CheckSqlConnection(IContainer container, CancellationToken cancellationToken)
     {
         await using SqlConnection connection = new(this.GetSqlTestConnectionString(container));
         await connection.OpenAsync(cancellationToken).ConfigureAwait(false);
@@ -784,7 +784,7 @@ public abstract class BaseDockerHelper{
             try
             {
                 this.Trace($"Connection attempt {attempt}");
-                await this.CheckSqlConnectionAsync(containerService, cancellationToken).ConfigureAwait(false);
+                await this.CheckSqlConnection(containerService, cancellationToken).ConfigureAwait(false);
                 return;
             }
             catch (SqlException ex)
