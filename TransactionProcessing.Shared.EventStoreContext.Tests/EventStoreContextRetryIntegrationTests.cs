@@ -111,4 +111,9 @@ public class EventStoreContextRetryIntegrationTests : IDisposable
     {
         ConfigurationReader.Initialise(new ConfigurationRoot(new List<IConfigurationProvider>()));
     }
+
+    [OneTimeTearDown]
+    public Task TearDown() =>
+        this.EventStoreDockerHelper.StopContainersForScenarioRun(
+            TransactionProcessing.Shared.IntegrationTesting.DockerServices.None);
 }

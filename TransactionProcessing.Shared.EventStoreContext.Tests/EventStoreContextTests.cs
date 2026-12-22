@@ -43,9 +43,9 @@ public class EventStoreContextTests : IDisposable{
     }
         
     [OneTimeTearDown]
-    public async Task TearDown(){
-        //await this.EventStoreDockerHelper.StopContainersForScenarioRun(sharedDockerServices);
-    }
+    public Task TearDown() =>
+        this.EventStoreDockerHelper.StopContainersForScenarioRun(
+            TransactionProcessing.Shared.IntegrationTesting.DockerServices.None);
 
     [Test]
     [TestCase("Running", ProjectionRunningStatus.Running)]
