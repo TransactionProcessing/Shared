@@ -20,3 +20,9 @@ The shared HTTPS builder then sets the environment name, URL and certificate set
 `GetHostPort` continues to return the mapped port recorded at startup, including 0 for an application service that has not started. It does not return the requested binding.
 
 These rules change duplicate setting handling, which previously sometimes threw, and enable fixed port requests for shared builders beyond SecurityService.
+
+## Container builders
+
+`CreateContainerBuilder` resolves the configured image, names the container, applies its environment and binds its port. SQL and KurrentDB use this method and keep their own settings and mounts.
+
+`CreateApplicationContainerBuilder` also configures HTTPS and mounts the trace folder and integration certificate. Service builders supply their own environment settings and remain virtual. Derived helpers can use either method when extending the shared builders.
