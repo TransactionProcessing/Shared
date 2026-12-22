@@ -16,6 +16,8 @@ using System.Threading.Tasks;
 
 public abstract class DockerHelper : BaseDockerHelper
 {
+    private Boolean stoppingHookPending;
+
     protected DockerHelper(Boolean skipHealthChecks=false) :base(skipHealthChecks){
         StringSerialiser.Initialise(new SystemTextJsonSerializer(new System.Text.Json.JsonSerializerOptions()));
     }
@@ -89,7 +91,8 @@ public abstract class DockerHelper : BaseDockerHelper
         DockerServiceCatalog.ValidateServices(dockerServices);
         // A scenario uses one snapshot of the legacy setting, even if a derived builder changes it.
         Boolean skipHealthChecks = this.SkipHealthChecks;
-        this.IntegrationTestCertificate = IntegrationTestCertificate.Create();
+        this.IntegrationTestCertificate ??= IntegrationTestCertificate.Create();
+        this.stoppingHookPending = true;
         try
         {
             this.RequiredDockerServices = dockerServices;
@@ -119,7 +122,7 @@ public abstract class DockerHelper : BaseDockerHelper
             if (this.SharedSqlServerFixture is null)
             {
                 testNetwork = await this.SetupTestNetwork();
-                this.TestNetworks.Add(testNetwork);
+                this.RegisterNetwork(testNetwork, DockerResourceOwnership.Owned);
             }
             else
             {
@@ -177,14 +180,12 @@ public abstract class DockerHelper : BaseDockerHelper
             }
             catch (Exception cleanupException)
             {
-                this.DisposeIntegrationTestCertificate();
                 throw new AggregateException(
                     "Scenario container startup failed and cleanup also failed.",
                     startupException,
                     cleanupException);
             }
 
-            this.DisposeIntegrationTestCertificate();
             throw;
         }
         finally
@@ -195,6 +196,9 @@ public abstract class DockerHelper : BaseDockerHelper
 
     public void DisposeIntegrationTestCertificate()
     {
+        if (this.Containers.Count > 0 || this.TestNetworks.Count > 0)
+            throw new InvalidOperationException("The scenario certificate is still required by retained resources.");
+
         this.IntegrationTestCertificate?.Dispose();
         this.IntegrationTestCertificate = null;
     }
@@ -203,12 +207,9 @@ public abstract class DockerHelper : BaseDockerHelper
     DockerServices sharedDockerServices)
     {
         List<Exception> cleanupErrors = [];
-        List<(DockerServices service, IContainer container)> remainingContainers =
-            RetainSharedContainers(this.Containers, sharedDockerServices).ToList();
-        List<INetwork> remainingNetworks = [];
-
-        try
+        if (this.stoppingHookPending)
         {
+            this.stoppingHookPending = false;
             try
             {
                 await this.OnScenarioStopping(sharedDockerServices, CancellationToken.None).ConfigureAwait(false);
@@ -217,74 +218,61 @@ public abstract class DockerHelper : BaseDockerHelper
             {
                 cleanupErrors.Add(ex);
             }
+        }
 
-            foreach ((DockerServices service, IContainer container)
-                     in this.Containers.AsEnumerable().Reverse())
+        foreach ((DockerServices service, IContainer container)
+                 in this.Containers.AsEnumerable().Reverse().ToList())
+        {
+            if (this.IsBorrowed(container) || (sharedDockerServices & service) == service)
             {
-                if ((sharedDockerServices & service) == service)
+                continue;
+            }
+
+            try
+            {
+                await this.CleanUpContainer(container).ConfigureAwait(false);
+                this.Containers.RemoveAll(entry => ReferenceEquals(entry.Item2, container));
+            }
+            catch (Exception ex)
+            {
+                this.Trace($"Failed to stop container [{service}]");
+                cleanupErrors.Add(ex);
+            }
+        }
+
+        // Retained or failed containers may still depend on the network and certificate.
+        if (this.Containers.Count == 0)
+        {
+            foreach (INetwork network in this.TestNetworks.AsEnumerable().Reverse().ToList())
+            {
+                if (this.IsBorrowed(network))
                 {
+                    this.ReleaseBorrowedNetwork(network);
                     continue;
                 }
 
-                String containerName;
-                try
-                {                   
-                    containerName = container.Name;
-                }
-                catch (InvalidOperationException ex)
-                {
-                    this.Trace($"Skipping unavailable container [{service}] ({ex.Message})");
-                    continue;
-                }
-
                 try
                 {
-                    this.Trace($"Stopping container [{containerName}]");
-
-                    await container.StopAsync(CancellationToken.None);
-                    await container.DisposeAsync();
-
-                    this.Trace($"Container [{containerName}] stopped");
+                    await this.CleanUpNetwork(network).ConfigureAwait(false);
+                    this.TestNetworks.RemoveAll(entry => ReferenceEquals(entry, network));
                 }
                 catch (Exception ex)
                 {
-                    this.Trace($"Failed to stop container [{containerName}]");
+                    this.Trace("Failed to remove Docker network");
                     cleanupErrors.Add(ex);
-                    remainingContainers.Add((service, container));
-                }
-            }
-
-            if (remainingContainers.Count > 0)
-            {
-                remainingNetworks.AddRange(this.TestNetworks);
-            }
-            else
-            {
-                foreach (INetwork network in this.TestNetworks.AsEnumerable().Reverse())
-                {
-                    try
-                    {
-                        await network.DeleteAsync(CancellationToken.None);
-                        await network.DisposeAsync();
-                    }
-                    catch (Exception ex)
-                    {
-                        this.Trace("Failed to remove Docker network");
-                        cleanupErrors.Add(ex);
-                        remainingNetworks.Add(network);
-                    }
                 }
             }
         }
-        finally
-        {
-            this.Containers = remainingContainers;
-            this.TestNetworks = remainingNetworks;
 
-            if ((sharedDockerServices & DockerServices.SecurityService)
-                != DockerServices.SecurityService)
+        if (this.Containers.Count == 0 && this.TestNetworks.Count == 0)
+        {
+            try
             {
                 this.DisposeIntegrationTestCertificate();
+            }
+            catch (Exception ex)
+            {
+                cleanupErrors.Add(ex);
             }
         }
 
