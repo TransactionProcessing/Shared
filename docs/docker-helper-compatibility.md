@@ -1,45 +1,88 @@
-# Docker helper compatibility baseline
+# Docker helper compatibility
 
-Issue [#1632](https://github.com/TransactionProcessing/Shared/issues/1632), part of [#1602](https://github.com/TransactionProcessing/Shared/issues/1602).
+This is the compatibility guide for the shared `DockerHelper` in `TransactionProcessing.Shared.IntegrationTesting`. It records the decisions for [#1642](https://github.com/TransactionProcessing/Shared/issues/1642) and the [#1602](https://github.com/TransactionProcessing/Shared/issues/1602) refactor. See [configuration](docker-helper-configuration.md) for the merge rules and builder settings.
 
-## Scope
+## Override surface
 
-This inventory covers active subclasses of the shared TestContainers DockerHelper in the workspace. Paths below are relative to the workspace root. Archived implementations and independent helpers, including VoucherRedemptionMobile and the fast UI tests, are outside the shared inheritance contract. The Shared test helpers are included separately.
+| Need | Extension point |
+| --- | --- |
+| Configure a service | Override the relevant `Setup…Container` method and call the base implementation when its builder is sufficient. Use `GetAdditionalVariables` for service settings and `GetCommonEnvironmentVariables` for shared settings. Preserve base values when adding settings. |
+| Change startup order | Override `GetStartupGroups`. Groups run in order and services within a group start concurrently. Include every requested service that should start. |
+| Select readiness | Override `GetReadinessPolicy` for a service and delegate other services to the base implementation. Use `UseHttpsForTestHost` for the TestHosts transport and matching operator URLs. |
+| Configure KurrentDB | Override `KurrentDbConnectionDeadlineMilliseconds` for a deadline. Keep `GenerateKurrentDbConnectionString` or `ConfigureKurrentDbSettings` overrides only when the connection settings require further changes. |
+| Configure SQL | Override `SetConnectionString` for a scenario that needs a different database name or connection string. Use `UseSharedSqlServer` with a caller owned fixture to share SQL. |
+| Select projections and subscriptions | Override `GetRequiredProjections`, projection file or creation methods when needed. Implement `CreateSubscriptions` for the scenario, returning a completed task when none are required. |
+| Run scenario setup and teardown | Override `OnScenarioStarted` and `OnScenarioStopping` for work that belongs inside the shared lifecycle. |
+| Add a container outside the service catalogue | Call `StartExtensionContainer` from `OnScenarioStarted` with its networks and readiness callback. The helper registers it before starting it. |
 
-## Override inventory
+The public start and stop methods remain virtual for compatibility. New helpers should use the hooks when possible so startup failures pass through shared cleanup. Keep local clients, bootstrap credentials, grants and subscription selection in the consuming helper.
 
-The decisions below describe the intended migration. Each consuming repository will need its own change when the shared hooks are available.
+## Lifecycle and ownership
 
-| Helper | Overrides and current behavior | Migration decision |
-| --- | --- | --- |
-| CallbackHandler | Additional variables, startup, subscriptions and required projections | Remove repeated configuration URL and environment defaults when Shared supplies them. Move client and bootstrap setup to a post-start hook. Retain subscription and projection selection. |
-| FileProcessor | Additional and common variables, KurrentDB connection string, startup, subscriptions, file processor builder | Remove the pass-through builder. Consolidate common URLs and HTTPS readiness. Compare connection string deadlines before removing the override. Keep clients and subscription selection local. |
-| Messaging | Startup groups, startup, messaging and security builders, additional variables, subscriptions | Preserve the separate messaging startup group. Move HTTPS readiness and certificate mounting to Shared. Remove global health toggles after per-service readiness exists. Keep clients and subscriptions local. |
-| SecurityService | Additional variables, startup, security builder, subscription no-op, certificate disposal hiding | Remove security builder duplication where defaults match. Preserve legacy grant settings and bootstrap client setup. Replace hidden disposal with owned resource cleanup. |
-| SecurityService OpenIdConnect | Container names, startup, security builder, additional variables, subscriptions, certificate disposal hiding | Keep test UI, its certificate material, readiness and hosts file handling as explicit extensions. Move common security settings to Shared. Register the extra container and certificate for cleanup even if post-start setup fails. |
-| TransactionProcessor | Additional variables, security, transaction processor and file processor builders, startup, shutdown, subscriptions and projections | Move HTTPS readiness and certificate handling to Shared. Express legacy grants and transaction settings as overrides. Keep test bank setup, clients, projections and subscriptions local. Remove the empty cleanup work after confirming callers. |
-| TransactionProcessorACL | ACL, transaction processor and security builders, common and additional variables, connection string, startup and subscriptions | Replace the ACL builder with shared HTTPS mechanics plus its settings. Preserve conditional reporting URL and read model connection string. Keep client setup and subscriptions local. Compare KurrentDB deadline before removing its override. |
-| EstateManagementUI | Names, startup, shutdown, UI, reporting and security builders, subscriptions and projections | Keep UI authentication settings and hosts file behavior explicit. Move reporting connection string and common builder mechanics into shared configuration. Preserve local clients and projections. Review fixed ports and certificate behavior before removing security override. |
-| EstateReportingAPI | TestDockerHelper supplies a subscription no-op and exposes the configuration container name and SQL port | Keep the no-op. Replace SQL port lookup with the existing GetHostPort API where equivalent. Review whether the exposed name is still needed. |
-| TestHosts | Test host builder and subscription no-op. Startup method hides the inherited method and creates a client | Compare read model connection strings and port binding with Shared before removing the builder. Move client setup to a hook. |
-| Shared EventStore tests | Startup and shutdown, subscription no-op. Starts secure and insecure KurrentDB with reuse | Preserve multiple instances and reuse. Track each instance independently and clarify network and container ownership. |
-| Shared integration tests | TestDockerHelper sets an image and supplies a subscription no-op. Test subclasses override projections and projection creation | Keep the public setters and protected virtual projection methods. Preserve virtual dispatch. |
-| TransactionProcessor database tests | Subscription no-op and shared SQL retention on stop | Preserve SQL retention semantics and use the public host port lookup. |
+Startup validates the requested services, sets names and creates or borrows the network. It runs the startup groups in order, waiting for each group's readiness checks. Configuration Service is seeded after it starts. Shared then loads projections, creates subscriptions and calls `OnScenarioStarted`. Startup cancellation is passed to the hook. If startup fails, Shared attempts cleanup and preserves both errors if cleanup also fails.
 
-## Shared contract
+Stop calls `OnScenarioStopping` once before container cleanup with a non cancelled token. Cleanup continues if the hook fails. Owned containers are cleaned up in reverse registration order. A service retained by the shared service mask keeps its network and certificate alive until the final stop. Extensions registered with `DockerServices.None` are cleaned up even when services are retained.
 
-The public surface includes StartContainersForScenarioRun, StopContainersForScenarioRun, CreateSubscriptions, UseSharedSqlServer, GetHostPort, SetHostPort, GetImageDetails and SetImageDetails. Existing consumers also access public fields and protected container names, ports and resource lists.
+Borrowed resources are never deleted by Shared. The external owner must release the helper's reference with `ReleaseBorrowedContainer` or `ReleaseBorrowedNetwork` when appropriate. The SQL fixture owns its container and network and must be disposed by its caller. Failed cleanup remains tracked for a subsequent stop. Certificate disposal is refused while tracked resources still need it.
 
-Customization points include GetStartupGroups, SetupContainerNames, service builders, SetupTestNetwork, GetSecurityServicePort, GenerateKurrentDbConnectionString, ConfigureKurrentDbSettings, SetConnectionString, GetRequiredProjections, LoadEventStoreProjections, projection creation and status methods, and subscription methods. SetupContainerNames, most service builders, GetCommonEnvironmentVariables and GetAdditionalVariables are public virtual methods. GetStartupGroups, the EstateManagementUI builder and CaptureContainerLogs are protected virtual.
+## Examples
 
-Default startup groups run SQL, configuration service, KurrentDB and subscription service in sequence, then application services in parallel, then EstateManagementUI. Only requested services start. Configuration service seeding follows its startup. Projections and subscriptions follow the groups. Messaging overrides the groups to start messaging ahead of the other application services.
+Use a service override to add settings while keeping the shared defaults.
 
-UseSharedSqlServer borrows the fixture network and SQL connection details and excludes SQL from scenario startup. Stop retains services selected by the shared mask. Existing EventStore tests also use container reuse, so service identity alone cannot identify every resource.
+```csharp
+public override Dictionary<String, String> GetAdditionalVariables(ContainerType type)
+{
+    Dictionary<String, String> variables = base.GetAdditionalVariables(type);
+    if (type == ContainerType.CallbackHandler)
+        variables["Feature:Enabled"] = "true";
+    return variables;
+}
+```
 
-## Behavior to preserve or change deliberately
+For an additional UI container, use the startup hook to register it and supply its own readiness check. The abstract methods below represent the UI specific builder and check supplied by the consuming helper.
 
-- Additional variables currently use Add for some merges and indexer assignment for others. Duplicate keys can throw. Issue #1634 will define precedence.
-- SetImageDetails currently ignores missing entries. SetHostPort stores requested bindings separately from the mapped ports returned by GetHostPort. Issue #1634 will clarify validation and setter behavior.
-- SkipHealthChecks is mutable and some builders change it. Issue #1636 will introduce per-service readiness.
-- Derived startup methods can fail after Shared returns. Issue #1637 will place post-start hooks inside the shared failure boundary.
-- Cleanup must preserve the startup error and retain failed resources. Issue #1638 will define ownership and cleanup retries.
+```csharp
+protected abstract ContainerBuilder BuildTestUi();
+protected abstract Task WaitForTestUi(IContainer container, CancellationToken token);
+
+protected override async Task OnScenarioStarted(
+    String scenarioName, DockerServices services, CancellationToken cancellationToken)
+{
+    await StartExtensionContainer(
+        BuildTestUi, TestNetworks, WaitForTestUi, cancellationToken);
+}
+```
+
+## Intentional changes
+
+- Environment layers use the documented precedence and return a new dictionary. Keys compare without regard to case, but colon and double underscore spellings remain distinct.
+- Image and port setters validate inputs. A port of zero restores dynamic binding. `GetHostPort` returns the mapped port after startup.
+- Readiness is selected per service. The legacy skip flag is captured at startup, so changing it inside a builder no longer changes the running scenario.
+- TestHosts transport controls its listener, readiness and the default operator URLs. KurrentDB connection deadlines can be configured without replacing the connection string.
+- Startup and cleanup failures preserve their error context. Shared retains resources whose cleanup failed so cleanup can be retried.
+
+## Migration results
+
+Shared changes are in [#1655](https://github.com/TransactionProcessing/Shared/pull/1655) and [#1656](https://github.com/TransactionProcessing/Shared/pull/1656). Consumer changes are made in their own repositories. The decisions below reflect the consumer implementations reviewed on their main branches during this migration. A pending consumer change is separate from availability of the Shared hook.
+
+| Helper | Result and reason for remaining overrides |
+| --- | --- |
+| TestHosts | Shared supports HTTP and HTTPS, including the AgencyBanking read model connection string. Consumer client creation and subscription no-op remain local. |
+| CallbackHandler | Shared supplies common settings and lifecycle hooks. Keep client bootstrap, subscriptions and required projections in the consumer. |
+| FileProcessor | Shared supplies the builder and configurable KurrentDB deadline. Keep client setup and subscription selection; compare the existing deadline before removing its override. |
+| SecurityService | Keep legacy grant settings and bootstrap client setup. Use the shared HTTPS builder and certificate lifetime where settings match. |
+| Messaging | Keep the startup group that starts Messaging before dependent services and its subscriptions. Use per service readiness in place of changing the global skip flag. |
+| TransactionProcessor | Keep test bank setup, legacy grants, clients, projections and subscriptions. Shared supplies HTTPS builders and cleanup. |
+| TransactionProcessorACL | Keep ACL settings, conditional reporting URL, read model connection string and subscriptions. Compare KurrentDB deadlines before removing the connection string override. |
+| EstateManagementUI | Keep UI authentication, hosts file handling, clients and projections. Preserve required fixed ports and check certificate settings before removing service builders. |
+| EstateReportingAPI | Keep the subscription no-op and configuration name if callers require it. Use `GetHostPort` for the mapped SQL port. |
+| SecurityService OpenIdConnect | Use the extension hook for the Test UI and its readiness check. Keep UI certificate and hosts file handling local and include cleanup in the stopping hook. |
+| Shared EventStore tests | Migrated in #1656. The helper starts separate secure and insecure KurrentDB extensions and retains them for fixture reuse until teardown. |
+| Shared integration tests | Keep local image selection and projection overrides. The shared setters and virtual projection methods remain available. |
+| TransactionProcessor database tests | Keep the subscription no-op and caller owned SQL fixture. Use the mapped host port API. |
+
+## Focused coverage
+
+The Docker-free unit tests cover service mapping and virtual builder dispatch in `DockerServiceCatalogTests`, configuration precedence and validation in `DockerConfigurationTests` and `DockerHelperCompatibilityTests`, builder settings in `DockerContainerBuilderTests`, and readiness selection in `DockerReadinessTests`. `DockerLifecycleHookTests` covers ordering, cancellation and hook failures. `DockerResourceOwnershipTests` covers retained and borrowed resources, cleanup retries and preservation of startup errors. `DockerHelperStartupPlanTests` covers startup groups, shared SQL and projection failures.
+
+Consumer Docker scenarios still need to run against the released Shared package when each consumer migrates.
