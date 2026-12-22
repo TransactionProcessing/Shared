@@ -223,7 +223,8 @@ public abstract class DockerHelper : BaseDockerHelper
         foreach ((DockerServices service, IContainer container)
                  in this.Containers.AsEnumerable().Reverse().ToList())
         {
-            if (this.IsBorrowed(container) || (sharedDockerServices & service) == service)
+            if (this.IsBorrowed(container) ||
+                (service != DockerServices.None && (sharedDockerServices & service) == service))
             {
                 continue;
             }
@@ -301,6 +302,52 @@ public abstract class DockerHelper : BaseDockerHelper
     protected virtual Task OnScenarioStopping(
         DockerServices sharedDockerServices,
         CancellationToken cancellationToken) => Task.CompletedTask;
+
+    /// <summary>
+    /// Starts an additional scenario container outside the service catalog. The container is registered
+    /// before startup and remains tracked if readiness or cleanup fails. Call from OnScenarioStarted
+    /// so failures participate in the scenario's normal cleanup boundary.
+    /// </summary>
+    protected async Task<IContainer> StartExtensionContainer(
+        Func<ContainerBuilder> buildContainer,
+        IReadOnlyList<INetwork> networks,
+        Func<IContainer, CancellationToken, Task> waitForReadiness,
+        CancellationToken cancellationToken,
+        DockerResourceOwnership ownership = DockerResourceOwnership.Owned)
+    {
+        cancellationToken.ThrowIfCancellationRequested();
+        ContainerBuilder builder = buildContainer();
+        foreach (INetwork network in networks)
+            builder = builder.WithNetwork(network);
+
+        IContainer container = builder.Build();
+        this.RegisterContainer(DockerServices.None, container, ownership);
+        try
+        {
+            await container.StartAsync(cancellationToken).ConfigureAwait(false);
+        }
+        catch (Exception startupException)
+        {
+            if (ownership == DockerResourceOwnership.Owned)
+            {
+                this.MarkContainerForDisposal(container);
+                try
+                {
+                    await this.CleanUpContainer(container).ConfigureAwait(false);
+                    this.Containers.RemoveAll(entry => ReferenceEquals(entry.Item2, container));
+                }
+                catch (Exception cleanupException)
+                {
+                    throw new AggregateException("Extension startup and cleanup failed.", startupException, cleanupException);
+                }
+            }
+            throw;
+        }
+
+        await waitForReadiness(container, cancellationToken).ConfigureAwait(false);
+        cancellationToken.ThrowIfCancellationRequested();
+        return container;
+    }
 
     protected static IReadOnlyList<(DockerServices service, IContainer container)> RetainSharedContainers(
         IEnumerable<(DockerServices service, IContainer container)> containers,

@@ -85,6 +85,20 @@ public class DockerResourceOwnershipTests
 
         public void AddRetained() => this.RegisterContainer(
             DockerServices.SecurityService, Resource<IContainer>("retained", this.Events), DockerResourceOwnership.Owned);
+
+        public void AddExtension() => this.RegisterContainer(
+            DockerServices.None, Resource<IContainer>("extension", this.Events), DockerResourceOwnership.Owned);
+    }
+
+    [Fact]
+    public async Task Extension_is_cleaned_up_even_when_services_are_shared()
+    {
+        Helper helper = new();
+        await helper.StartContainersForScenarioRun("test", DockerServices.None, CancellationToken.None);
+        helper.AddExtension();
+        await helper.StopContainersForScenarioRun(DockerServices.SqlServer);
+        await helper.StopContainersForScenarioRun(DockerServices.None);
+        Assert.Equal(["extension:StopAsync", "extension:DisposeAsync", "network:DeleteAsync", "network:DisposeAsync"], helper.Events);
     }
 
     [Theory]

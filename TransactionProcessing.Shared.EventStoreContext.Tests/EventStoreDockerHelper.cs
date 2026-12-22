@@ -21,80 +21,37 @@ public class EventStoreDockerHelper : TransactionProcessing.Shared.IntegrationTe
         await this.StartContainersForScenarioRun(testName, DockerServices.KurrentDb, cancellationToken);
     }
 
-    public override async Task StopContainersForScenarioRun(DockerServices sharedDockerServices)
+    public override Task<INetwork> SetupTestNetwork(String networkName = null, Boolean reuseIfExists = false) =>
+        base.SetupTestNetwork(networkName, true);
+
+    protected override IReadOnlyList<IReadOnlyList<DockerServices>> GetStartupGroups() => [];
+
+    protected override Task LoadEventStoreProjections(CancellationToken cancellationToken) => Task.CompletedTask;
+
+    public override Task CreateSubscriptions(CancellationToken cancellationToken) => Task.CompletedTask;
+
+    protected override async Task OnScenarioStarted(
+        String scenarioName, DockerServices services, CancellationToken cancellationToken)
     {
-        if (this.Containers.Any())
+        async Task StartKurrentDb(Boolean secure)
         {
-            this.Containers.Reverse();
-
-            foreach ((DockerServices, IContainer) containerService in this.Containers)
-            {
-                this.Trace($"Stopping container [{containerService.Item2.Name}]");
-                await containerService.Item2.StopAsync(CancellationToken.None);
-                await containerService.Item2.DisposeAsync();
-                this.Trace($"Container [{containerService.Item2.Name}] stopped");
-            }
+            this.IsSecureKurrentDb = secure;
+            this.KurrentDbContainerName = secure ? "UnitTestKurrentDb_Secure" : "UnitTestKurrentDb_Insecure";
+            await this.StartExtensionContainer(
+                () => this.SetupKurrentDbContainer().WithReuse(true),
+                this.TestNetworks,
+                async (container, token) =>
+                {
+                    this.KurrentDbHttpPort = container.GetMappedPublicPort(DockerPorts.KurrentDbHttpDockerPort);
+                    if (secure)
+                        this.KurrentDbSecureHttpPort = this.KurrentDbHttpPort;
+                    await this.DoEventStoreHealthCheck(token).ConfigureAwait(false);
+                },
+                cancellationToken).ConfigureAwait(false);
         }
 
-        if (this.TestNetworks.Any())
-        {
-            foreach (INetwork networkService in this.TestNetworks)
-            {
-                await networkService.DeleteAsync(CancellationToken.None);
-                await networkService.DisposeAsync();
-            }
-        }
-    }
-
-    public override async Task CreateSubscriptions(CancellationToken cancellationToken)
-    {
-        // Nothing actually needed here
-    }
-
-    public override async Task StartContainersForScenarioRun(
-        String scenarioName,
-        DockerServices services,
-        CancellationToken cancellationToken)
-    {
-        cancellationToken.ThrowIfCancellationRequested();
-        this.TestId = Guid.NewGuid();
-        String networkName = $"eventstoretestnetwork{this.TestId:N}";
-        INetwork networkService = await this.SetupTestNetwork(networkName, true);
-        this.SetupContainerNames();
-
-        this.RequiredDockerServices = services;
-
-        ContainerBuilder SetupSecureEventStoreContainerLocal()
-        {
-            this.IsSecureKurrentDb = true;
-
-            this.KurrentDbContainerName = "UnitTestKurrentDb_Secure";
-
-            return this.SetupKurrentDbContainer().WithReuse(true);
-        }
-
-        ContainerBuilder SetupInsecureEventStoreContainerLocal()
-        {
-            this.IsSecureKurrentDb = false;
-
-            this.KurrentDbContainerName = "UnitTestKurrentDb_Insecure";
-
-            return this.SetupKurrentDbContainer().WithReuse(true);
-        }
-
-        await this.StartContainer2(SetupSecureEventStoreContainerLocal,
-                                  new List<INetwork> {
-                                                                networkService
-                                                            },
-                                  DockerServices.KurrentDb,
-                                  cancellationToken);
-
-        await this.StartContainer2(SetupInsecureEventStoreContainerLocal,
-            new List<INetwork> {
-                networkService
-            },
-            DockerServices.KurrentDb,
-            cancellationToken);
+        await StartKurrentDb(true).ConfigureAwait(false);
+        await StartKurrentDb(false).ConfigureAwait(false);
     }
 
     public KurrentDBClientSettings CreateEventStoreClientSettings(Boolean secureEventStore, TimeSpan? deadline = null, String userName = "admin", String password = "changeit")
