@@ -1,3 +1,6 @@
+using System.Reflection;
+using DotNet.Testcontainers.Builders;
+using DotNet.Testcontainers.Configurations;
 using TransactionProcessing.Shared.IntegrationTesting.TestContainers;
 
 namespace TransactionProcessing.Shared.IntegrationTesting.UnitTests;
@@ -24,6 +27,9 @@ public class DockerConfigurationTests
                 new() { ["Service"] = "service", ["Derived"] = "service" });
 
         public int? RequestedPort(ContainerType type) => this.HostPorts.TryGetValue(type, out int port) ? port : null;
+
+        public ContainerBuilder BindPort(ContainerType type, int containerPort) =>
+            this.BindHostPort(new ContainerBuilder("hello-world"), type, containerPort);
     }
 
     [Fact]
@@ -76,6 +82,21 @@ public class DockerConfigurationTests
     {
         Helper helper = new();
         Assert.Throws<ArgumentOutOfRangeException>(() => helper.SetHostPort(ContainerType.NotSet, 1234));
+    }
+
+    [Fact]
+    public void FixedBindingMapsTheContainerPortToTheRequestedHostPort()
+    {
+        Helper helper = new();
+        helper.SetHostPort(ContainerType.SqlServer, 15001);
+        ContainerBuilder builder = helper.BindPort(ContainerType.SqlServer, 1433);
+        PropertyInfo? property = typeof(ContainerBuilder).GetProperty(
+            "DockerResourceConfiguration", BindingFlags.Instance | BindingFlags.NonPublic | BindingFlags.Public | BindingFlags.DeclaredOnly);
+        IContainerConfiguration configuration = Assert.IsAssignableFrom<IContainerConfiguration>(property!.GetValue(builder));
+
+        var binding = Assert.Single(configuration.PortBindings);
+        Assert.Equal("1433", binding.Key);
+        Assert.Equal("15001", binding.Value);
     }
 
     [Theory]

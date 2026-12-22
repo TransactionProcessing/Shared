@@ -328,7 +328,7 @@ public abstract class BaseDockerHelper{
 
     protected ContainerBuilder BindHostPort(ContainerBuilder builder, ContainerType type, Int32 containerPort) =>
         this.HostPorts.TryGetValue(type, out Int32 hostPort)
-            ? builder.WithPortBinding(containerPort, hostPort)
+            ? builder.WithPortBinding(hostPort, containerPort)
             : builder.WithPortBinding(containerPort, true);
 
     public virtual ContainerBuilder SetupCallbackHandlerContainer(){
