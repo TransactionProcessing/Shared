@@ -4,14 +4,6 @@ using System.Linq;
 
 namespace TransactionProcessing.Shared.IntegrationTesting.TestContainers;
 
-internal enum DockerReadiness
-{
-    None,
-    HttpsHealth,
-    Sql,
-    KurrentDb
-}
-
 internal sealed record DockerServiceMetadata(
     DockerServices Service,
     ContainerType ContainerType,

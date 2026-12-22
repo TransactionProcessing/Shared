@@ -87,6 +87,8 @@ public abstract class DockerHelper : BaseDockerHelper
 
         cancellationToken.ThrowIfCancellationRequested();
         DockerServiceCatalog.ValidateServices(dockerServices);
+        // A scenario uses one snapshot of the legacy setting, even if a derived builder changes it.
+        Boolean skipHealthChecks = this.SkipHealthChecks;
         this.IntegrationTestCertificate = IntegrationTestCertificate.Create();
         try
         {
@@ -132,7 +134,7 @@ public abstract class DockerHelper : BaseDockerHelper
             {
                 DateTimeOffset startedAt = DateTimeOffset.UtcNow;
                 this.Trace($"Starting container [{service}]");
-                await StartContainer2(setupContainer, networks, service, cancellationToken);
+                await StartContainer2(setupContainer, networks, service, cancellationToken, skipHealthChecks);
                 if (service == DockerServices.ConfigurationService)
                 {
                     await this.SeedConfigurationServiceAsync(cancellationToken).ConfigureAwait(false);
@@ -181,6 +183,10 @@ public abstract class DockerHelper : BaseDockerHelper
 
             this.DisposeIntegrationTestCertificate();
             throw;
+        }
+        finally
+        {
+            this.SkipHealthChecks = skipHealthChecks;
         }
     }
 
