@@ -725,7 +725,10 @@ public abstract class BaseDockerHelper{
         environmentVariables = this.BuildEnvironmentVariables(ContainerType.TestHost, environmentVariables);
         if (!this.UseHttpsForTestHost)
         {
+            // HTTP is explicitly selected for integration test hosts.
+#pragma warning disable S5332
             environmentVariables["urls"] = $"http://*:{DockerPorts.TestHostPort}";
+#pragma warning restore S5332
             return this.CreateContainerBuilder(ContainerType.TestHost, this.TestHostContainerName, environmentVariables)
                 .MountHostFolder(this.HostTraceFolder);
         }
@@ -770,10 +773,11 @@ public abstract class BaseDockerHelper{
 
         Dictionary<String, String> environmentVariables = new();
         environmentVariables.Add("AppSettings:SubscriptionFilter","TransactionProcessor");
-        environmentVariables.Add("OperatorConfiguration:Safaricom:Url", $"https://{this.TestHostContainerName}:{DockerPorts.TestHostPort}/api/safaricom");
-        environmentVariables.Add($"OperatorConfiguration:PataPawaPostPay:Url", $"https://{this.TestHostContainerName}:{DockerPorts.TestHostPort}/PataPawaPostPayService/basichttp");
-        environmentVariables.Add($"OperatorConfiguration:PataPawaPrePay:Url", $"https://{this.TestHostContainerName}:{DockerPorts.TestHostPort}/api/patapawaprepay");
-        environmentVariables.Add($"OperatorConfiguration:AgencyBanking:Url", $"https://{this.TestHostContainerName}:{DockerPorts.TestHostPort}/api/agencybanking");
+        String testHostScheme = this.UseHttpsForTestHost ? "https" : "http";
+        environmentVariables.Add("OperatorConfiguration:Safaricom:Url", $"{testHostScheme}://{this.TestHostContainerName}:{DockerPorts.TestHostPort}/api/safaricom");
+        environmentVariables.Add($"OperatorConfiguration:PataPawaPostPay:Url", $"{testHostScheme}://{this.TestHostContainerName}:{DockerPorts.TestHostPort}/PataPawaPostPayService/basichttp");
+        environmentVariables.Add($"OperatorConfiguration:PataPawaPrePay:Url", $"{testHostScheme}://{this.TestHostContainerName}:{DockerPorts.TestHostPort}/api/patapawaprepay");
+        environmentVariables.Add($"OperatorConfiguration:AgencyBanking:Url", $"{testHostScheme}://{this.TestHostContainerName}:{DockerPorts.TestHostPort}/api/agencybanking");
         environmentVariables.Add("ConnectionStrings:TransactionProcessorReadModel", this.SetConnectionString("TransactionProcessorReadModel", this.UseSecureSqlServerDatabase));
 
         environmentVariables = this.BuildEnvironmentVariables(ContainerType.TransactionProcessor, environmentVariables);
