@@ -134,34 +134,59 @@ public abstract class BaseDockerHelper{
         }
     }
 
-    protected Boolean IsBorrowed(IContainer container) => this.borrowedContainers.Contains(container);
-    protected Boolean IsBorrowed(INetwork network) => this.borrowedNetworks.Contains(network);
+    protected Boolean IsBorrowed(IContainer container)
+    {
+        lock (this.ContainerStateLock)
+            return this.borrowedContainers.Contains(container);
+    }
+
+    protected Boolean IsBorrowed(INetwork network)
+    {
+        lock (this.ContainerStateLock)
+            return this.borrowedNetworks.Contains(network);
+    }
 
     // A failed start may leave a partially created container. Dispose handles its removal.
-    protected void MarkContainerForDisposal(IContainer container) => this.stoppedContainers.Add(container);
+    protected void MarkContainerForDisposal(IContainer container)
+    {
+        lock (this.ContainerStateLock)
+            this.stoppedContainers.Add(container);
+    }
 
     protected async Task CleanUpContainer(IContainer container)
     {
-        if (!this.stoppedContainers.Contains(container))
+        Boolean stopped;
+        lock (this.ContainerStateLock)
+            stopped = this.stoppedContainers.Contains(container);
+
+        if (!stopped)
         {
             await container.StopAsync(CancellationToken.None).ConfigureAwait(false);
-            this.stoppedContainers.Add(container);
+            lock (this.ContainerStateLock)
+                this.stoppedContainers.Add(container);
         }
 
         await container.DisposeAsync().ConfigureAwait(false);
-        this.stoppedContainers.Remove(container);
+        lock (this.ContainerStateLock)
+            this.stoppedContainers.Remove(container);
     }
 
     protected async Task CleanUpNetwork(INetwork network)
     {
-        if (!this.deletedNetworks.Contains(network))
+        Boolean deleted;
+        lock (this.ContainerStateLock)
+            deleted = this.deletedNetworks.Contains(network);
+
+        if (!deleted)
         {
             await network.DeleteAsync(CancellationToken.None).ConfigureAwait(false);
-            this.deletedNetworks.Add(network);
+            lock (this.ContainerStateLock)
+                this.deletedNetworks.Add(network);
         }
 
         await network.DisposeAsync().ConfigureAwait(false);
-        this.deletedNetworks.Remove(network);
+        lock (this.ContainerStateLock)
+            this.deletedNetworks.Remove(network);
     }
 
     /// <summary>Releases the helper's reference after the external owner has finished with the resource.</summary>
