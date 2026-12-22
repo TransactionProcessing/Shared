@@ -1,4 +1,5 @@
 using System.Threading;
+using DotNet.Testcontainers.Builders;
 using DotNet.Testcontainers.Containers;
 using DotNet.Testcontainers.Networks;
 using TransactionProcessing.Shared.Serialisation;
@@ -18,6 +19,26 @@ public abstract class DockerHelper : BaseDockerHelper
     protected DockerHelper(Boolean skipHealthChecks=false) :base(skipHealthChecks){
         StringSerialiser.Initialise(new SystemTextJsonSerializer(new System.Text.Json.JsonSerializerOptions()));
     }
+
+    protected Func<ContainerBuilder> GetContainerBuilder(DockerServices service) =>
+        DockerServiceCatalog.Get(service).ContainerType switch
+        {
+            ContainerType.SqlServer => this.ConfigureSqlContainer,
+            ContainerType.KurrentDb => this.SetupKurrentDbContainer,
+            ContainerType.MessagingService => this.SetupMessagingServiceContainer,
+            ContainerType.SecurityService => this.SetupSecurityServiceContainer,
+            ContainerType.CallbackHandler => this.SetupCallbackHandlerContainer,
+            ContainerType.TestHost => this.SetupTestHostContainer,
+            ContainerType.TransactionProcessor => this.SetupTransactionProcessorContainer,
+            ContainerType.FileProcessor => this.SetupFileProcessorContainer,
+            ContainerType.TransactionProcessorAcl => this.SetupTransactionProcessorAclContainer,
+            ContainerType.ConfigurationHost => this.SetupConfigHostContainer,
+            ContainerType.ConfigurationService => this.SetupConfigurationServiceContainer,
+            ContainerType.EstateManagementUI => this.SetupEstateManagementUiContainer,
+            ContainerType.EstateReporting => this.SetupEstateReportingContainer,
+            ContainerType.SubscriptionService => this.SetupSubscriptionServiceContainer,
+            _ => throw new InvalidOperationException($"No container builder exists for [{service}].")
+        };
     
     protected virtual void SetHostTraceFolder(String scenarioName, DateTimeOffset? runStartedAt = null) {
         String ciEnvVar = Environment.GetEnvironmentVariable("CI");
@@ -65,6 +86,7 @@ public abstract class DockerHelper : BaseDockerHelper
         CancellationToken cancellationToken){
 
         cancellationToken.ThrowIfCancellationRequested();
+        DockerServiceCatalog.ValidateServices(dockerServices);
         this.IntegrationTestCertificate = IntegrationTestCertificate.Create();
         try
         {
@@ -120,25 +142,6 @@ public abstract class DockerHelper : BaseDockerHelper
                 this.Trace($"Container [{service}] started in {elapsed.TotalSeconds:N1}s");
             }
 
-            Func<DockerServices, Func<DotNet.Testcontainers.Builders.ContainerBuilder>> setupContainerForService = service => service switch
-            {
-                DockerServices.SqlServer => this.ConfigureSqlContainer,
-                DockerServices.KurrentDb => this.SetupKurrentDbContainer,
-                DockerServices.MessagingService => this.SetupMessagingServiceContainer,
-                DockerServices.SecurityService => this.SetupSecurityServiceContainer,
-                DockerServices.CallbackHandler => this.SetupCallbackHandlerContainer,
-                DockerServices.TestHost => this.SetupTestHostContainer,
-                DockerServices.TransactionProcessor => this.SetupTransactionProcessorContainer,
-                DockerServices.FileProcessor => this.SetupFileProcessorContainer,
-                DockerServices.TransactionProcessorAcl => this.SetupTransactionProcessorAclContainer,
-                DockerServices.ConfigurationHost => this.SetupConfigHostContainer,
-                DockerServices.ConfigurationService => this.SetupConfigurationServiceContainer,
-                DockerServices.EstateManagementUI => this.SetupEstateManagementUiContainer,
-                DockerServices.EstateReporting => this.SetupEstateReportingContainer,
-                DockerServices.SubscriptionService => this.SetupSubscriptionServiceContainer,
-                _ => throw new InvalidOperationException($"No startup plan exists for docker service [{service}]")
-            };
-
             DockerServices servicesForStartup = GetServicesForStartup(
                 this.RequiredDockerServices,
                 this.SharedSqlServerFixture is not null);
@@ -146,9 +149,14 @@ public abstract class DockerHelper : BaseDockerHelper
             foreach (IReadOnlyList<DockerServices> startupGroup in this.GetStartupGroups())
             {
                 cancellationToken.ThrowIfCancellationRequested();
+                foreach (DockerServices service in startupGroup)
+                {
+                    _ = DockerServiceCatalog.Get(service);
+                }
+
                 await Task.WhenAll(startupGroup
                     .Where(service => (servicesForStartup & service) == service)
-                    .Select(service => StartWithTrace(setupContainerForService(service), service)));
+                    .Select(service => StartWithTrace(this.GetContainerBuilder(service), service)));
             }
 
             await this.LoadEventStoreProjections(cancellationToken);

@@ -131,20 +131,10 @@ public abstract class BaseDockerHelper{
             }),
             message => this.Trace(message));
         
-        this.ImageDetails.Add(ContainerType.SqlServer, ("mcr.microsoft.com/mssql/server:2025-latest", true));
-        this.ImageDetails.Add(ContainerType.KurrentDb, ("kurrentplatform/kurrentdb:26.2.2", true));
-        this.ImageDetails.Add(ContainerType.MessagingService, ("stuartferguson/messagingservice:master", true));
-        this.ImageDetails.Add(ContainerType.SecurityService, ("stuartferguson/securityservice:master", true));
-        this.ImageDetails.Add(ContainerType.CallbackHandler, ("stuartferguson/callbackhandler:master", true));
-        this.ImageDetails.Add(ContainerType.TestHost, ("stuartferguson/testhosts:master", true));
-        this.ImageDetails.Add(ContainerType.TransactionProcessor, ("stuartferguson/transactionprocessor:master", true));
-        this.ImageDetails.Add(ContainerType.FileProcessor, ("stuartferguson/fileprocessor:master", true));
-        this.ImageDetails.Add(ContainerType.TransactionProcessorAcl, ("stuartferguson/transactionprocessoracl:master", true));
-        this.ImageDetails.Add(ContainerType.ConfigurationHost, ("stuartferguson/mobileconfiguration:master", true));
-        this.ImageDetails.Add(ContainerType.ConfigurationService, ("stuartferguson/configurationservice:master", true));
-        this.ImageDetails.Add(ContainerType.EstateManagementUI, ("stuartferguson/estatemanagementui:master", true));
-        this.ImageDetails.Add(ContainerType.EstateReporting, ("stuartferguson/estatereportingapi:master", true));
-        this.ImageDetails.Add(ContainerType.SubscriptionService, ("stuartferguson/subscriptionservice:master", true));
+        foreach (DockerServiceMetadata service in DockerServiceCatalog.Services)
+        {
+            this.ImageDetails.Add(service.ContainerType, (service.Image, true));
+        }
 
         this.HostPorts = new Dictionary<ContainerType, Int32>();
     }
@@ -165,24 +155,11 @@ public abstract class BaseDockerHelper{
         result.Add("Logging:LogLevel:Default","Information");
         result.Add("Logging:EventLog:LogLevel","Default=None");
 
-        (String serviceId, String name) healthData = containerType switch {
-                                                         ContainerType.CallbackHandler => ("callback-handler", "Callback Handler"),
-                                                         ContainerType.MessagingService => ("messaging-service", "Messaging Service"),
-                                                         ContainerType.SecurityService => ("security-service", "Security Service"),
-                                                         ContainerType.TestHost => ("test-hosts", "Test Hosts"),
-                                                         ContainerType.TransactionProcessor => ("transaction-processor", "Transaction Processor"),
-                                                         ContainerType.FileProcessor => ("file-processor", "File Processor"),
-                                                         ContainerType.TransactionProcessorAcl => ("transaction-processor-acl", "Transaction Processor ACL"),
-                                                         ContainerType.ConfigurationHost => ("mobile-configuration", "Mobile Configuration"),
-                                                         ContainerType.ConfigurationService => ("configuration-service", "Configuration Service"),
-                                                         ContainerType.EstateManagementUI => ("estate-management-ui", "Estate Management UI"),
-                                                         ContainerType.EstateReporting => ("estate-reporting-api", "Estate Reporting"),
-                                                         //ContainerType.SubscriptionService => ("callback-handler", "Callback Handler"),
-                                                         _ => default((String, String))
-                                                     };
-        if (healthData != default){
-            result.Add("HealthMonitoring:Service:ServiceId", healthData.serviceId);
-            result.Add("HealthMonitoring:Service:Name", healthData.name);
+        if (DockerServiceCatalog.TryGet(containerType, out DockerServiceMetadata? service) &&
+            service?.HealthServiceId is not null && service.HealthServiceName is not null)
+        {
+            result.Add("HealthMonitoring:Service:ServiceId", service.HealthServiceId);
+            result.Add("HealthMonitoring:Service:Name", service.HealthServiceName);
         }
 
         return result;
@@ -355,20 +332,21 @@ public abstract class BaseDockerHelper{
 
     public virtual void SetupContainerNames(){
         // Setup the container names
-        this.SqlServerContainerName= $"sqlserver{this.TestId:N}";
-        this.KurrentDbContainerName = $"kurrentdb{this.TestId:N}";
-        this.SecurityServiceContainerName = $"securityservice{this.TestId:N}";
-        this.TestHostContainerName = $"testhosts{this.TestId:N}";
-        this.CallbackHandlerContainerName = $"callbackhandler{this.TestId:N}";
-        this.FileProcessorContainerName = $"fileprocessor{this.TestId:N}";
-        this.MessagingServiceContainerName = $"messaging{this.TestId:N}";
-        this.TransactionProcessorContainerName = $"transaction{this.TestId:N}";
-        this.TransactionProcessorAclContainerName = $"transactionacl{this.TestId:N}";
-        this.ConfigHostContainerName = $"mobileconfighost{this.TestId:N}";
-        this.ConfigServiceContainerName = $"configservice{this.TestId:N}";
-        this.EstateManagementUiContainerName = $"estateadministrationui{this.TestId:N}";
-        this.EstateReportingContainerName = $"estatereporting{this.TestId:N}";
-        this.SubscriptionServiceContainerName= $"subscriptionservice{this.TestId:N}";
+        String Name(DockerServices service) => $"{DockerServiceCatalog.Get(service).NamePrefix}{this.TestId:N}";
+        this.SqlServerContainerName = Name(DockerServices.SqlServer);
+        this.KurrentDbContainerName = Name(DockerServices.KurrentDb);
+        this.SecurityServiceContainerName = Name(DockerServices.SecurityService);
+        this.TestHostContainerName = Name(DockerServices.TestHost);
+        this.CallbackHandlerContainerName = Name(DockerServices.CallbackHandler);
+        this.FileProcessorContainerName = Name(DockerServices.FileProcessor);
+        this.MessagingServiceContainerName = Name(DockerServices.MessagingService);
+        this.TransactionProcessorContainerName = Name(DockerServices.TransactionProcessor);
+        this.TransactionProcessorAclContainerName = Name(DockerServices.TransactionProcessorAcl);
+        this.ConfigHostContainerName = Name(DockerServices.ConfigurationHost);
+        this.ConfigServiceContainerName = Name(DockerServices.ConfigurationService);
+        this.EstateManagementUiContainerName = Name(DockerServices.EstateManagementUI);
+        this.EstateReportingContainerName = Name(DockerServices.EstateReporting);
+        this.SubscriptionServiceContainerName = Name(DockerServices.SubscriptionService);
     }
 
     protected Int32 EstateManagementUiPort;
@@ -1028,26 +1006,16 @@ public abstract class BaseDockerHelper{
     protected async Task DoHealthCheck(
         ContainerType containerType,
         CancellationToken cancellationToken) {
-        (String, Int32) containerDetails = containerType switch {
-            ContainerType.CallbackHandler => ("https", this.CallbackHandlerPort),
-            ContainerType.FileProcessor => ("https", this.FileProcessorPort),
-            ContainerType.MessagingService => ("https", this.MessagingServicePort),
-            ContainerType.TestHost => ("https", this.TestHostServicePort),
-            ContainerType.TransactionProcessor => ("https", this.TransactionProcessorPort),
-            ContainerType.SecurityService => ("https", this.SecurityServicePort),
-            ContainerType.TransactionProcessorAcl => ("https", this.TransactionProcessorAclPort),
-            ContainerType.ConfigurationHost => ("https", this.ConfigHostPort),
-            ContainerType.ConfigurationService => ("https", this.ConfigServicePort),
-            ContainerType.EstateManagementUI => ("https", this.EstateManagementUiPort),
-            ContainerType.EstateReporting => ("https", this.EstateReportingPort),
-            //ContainerType.SubscriptionService => ("https", this.SubscriptionServicePort),
-            _ => (null, 0)
-        };
-
-        if (containerDetails.Item1 == null)
+        if (!DockerServiceCatalog.TryGet(containerType, out DockerServiceMetadata? service) ||
+            service?.Readiness != DockerReadiness.HttpsHealth)
+        {
             return;
+        }
 
-        String healthCheckUri = $"{containerDetails.Item1}://127.0.0.1:{containerDetails.Item2}/healthui";
+        String scheme = "https";
+        Int32 hostPort = this.GetHostPort(containerType) ?? 0;
+
+        String healthCheckUri = $"{scheme}://127.0.0.1:{hostPort}/healthui";
 
         await Retry.For(async cancellationToken => {
             cancellationToken.ThrowIfCancellationRequested();
@@ -1057,9 +1025,9 @@ public abstract class BaseDockerHelper{
             try
             {
                 healthCheckResult = await this.HealthCheckClient.PerformHealthCheck(
-                    containerDetails.Item1,
+                    scheme,
                     "127.0.0.1",
-                    containerDetails.Item2,
+                    hostPort,
                     cancellationToken);
             }
             catch (HttpRequestException exception)
@@ -1376,23 +1344,8 @@ public abstract class BaseDockerHelper{
             this.Trace($"{dockerService} Container Started");
             
             //  Do a health check here
-            ContainerType type = dockerService switch{
-                DockerServices.CallbackHandler => ContainerType.CallbackHandler,
-                DockerServices.MessagingService => ContainerType.MessagingService,
-                DockerServices.SecurityService => ContainerType.SecurityService,
-                DockerServices.FileProcessor => ContainerType.FileProcessor,
-                DockerServices.TestHost => ContainerType.TestHost,
-                DockerServices.TransactionProcessor => ContainerType.TransactionProcessor,
-                DockerServices.TransactionProcessorAcl => ContainerType.TransactionProcessorAcl,
-                DockerServices.KurrentDb => ContainerType.KurrentDb,
-                DockerServices.SqlServer => ContainerType.SqlServer,
-                DockerServices.ConfigurationHost => ContainerType.ConfigurationHost,
-                DockerServices.ConfigurationService => ContainerType.ConfigurationService,
-                DockerServices.EstateManagementUI => ContainerType.EstateManagementUI,
-                DockerServices.EstateReporting => ContainerType.EstateReporting,
-                DockerServices.SubscriptionService => ContainerType.SubscriptionService,
-                _ => ContainerType.NotSet
-            };
+            DockerServiceMetadata service = DockerServiceCatalog.Get(dockerService);
+            ContainerType type = service.ContainerType;
 
             lock (this.ContainerStateLock)
             {
@@ -1405,16 +1358,18 @@ public abstract class BaseDockerHelper{
                 
             else {
              
-                switch (type)
+                switch (service.Readiness)
                 {
-                    case ContainerType.KurrentDb:
+                    case DockerReadiness.KurrentDb:
                          await DoEventStoreHealthCheck(cancellationToken);
                         break;
-                    case ContainerType.SqlServer:
+                    case DockerReadiness.Sql:
                          await DoSqlServerHealthCheck(builtContainer, cancellationToken);
                         break;
-                    default:
+                    case DockerReadiness.HttpsHealth:
                          await this.DoHealthCheck(type, cancellationToken);
+                        break;
+                    case DockerReadiness.None:
                         break;
                 }
             }
@@ -1462,58 +1417,35 @@ public abstract class BaseDockerHelper{
         }
     }
 
-    private void SetHostPortForService(ContainerType type, IContainer startedContainer){
-        UInt16 GetPort(Int32 dockerPort) =>
-            startedContainer.GetMappedPublicPort(dockerPort);
+    private void SetHostPortForService(ContainerType type, IContainer startedContainer)
+    {
+        if (!DockerServiceCatalog.TryGet(type, out DockerServiceMetadata? service) || service is null)
+        {
+            throw new ArgumentOutOfRangeException(nameof(type), type, "Unsupported container type.");
+        }
 
-        switch (type) {
+        Int32 port = startedContainer.GetMappedPublicPort(service.ContainerPort);
+        switch (type)
+        {
             case ContainerType.KurrentDb:
-                Int32 port = GetPort(DockerPorts.KurrentDbHttpDockerPort);
-                KurrentDbHttpPort = port;
-                if (IsSecureKurrentDb)
-                    KurrentDbSecureHttpPort = port;
+                this.KurrentDbHttpPort = port;
+                if (this.IsSecureKurrentDb)
+                    this.KurrentDbSecureHttpPort = port;
                 break;
-
-            case ContainerType.MessagingService: 
-                MessagingServicePort = GetPort(DockerPorts.MessagingServiceDockerPort); 
-                break;
-            case ContainerType.SecurityService: 
-                SecurityServicePort = GetPort(DockerPorts.SecurityServiceDockerPort);
-                break;
-            case ContainerType.CallbackHandler: 
-                CallbackHandlerPort = GetPort(DockerPorts.CallbackHandlerDockerPort); 
-                break;
-            case ContainerType.TestHost: 
-                TestHostServicePort = GetPort(DockerPorts.TestHostPort);
-                break;
-            case ContainerType.TransactionProcessor:
-                TransactionProcessorPort = GetPort(DockerPorts.TransactionProcessorDockerPort); 
-                break;
-            case ContainerType.FileProcessor: 
-                FileProcessorPort = GetPort(DockerPorts.FileProcessorDockerPort); 
-                break;
-            case ContainerType.TransactionProcessorAcl: 
-                TransactionProcessorAclPort = GetPort(DockerPorts.TransactionProcessorAclDockerPort); 
-                break;
-            case ContainerType.ConfigurationHost:
-                ConfigHostPort = GetPort(DockerPorts.ConfigHostDockerPort);
-                break;
-            case ContainerType.ConfigurationService:
-                ConfigServicePort = GetPort(DockerPorts.ConfigServiceDockerPort);
-                break;
-            case ContainerType.EstateManagementUI:
-                EstateManagementUiPort = GetPort(DockerPorts.EstateManagementUIDockerPort);
-                break;
-            case ContainerType.SqlServer:
-                SqlServerPort = GetPort(DockerPorts.SqlServerDockerPort);
-                break;
-            case ContainerType.EstateReporting:
-                EstateReportingPort = GetPort(DockerPorts.EstateReportingDockerPort);
-                break;
-            case ContainerType.SubscriptionService:
-                SubscriptionServicePort = GetPort(DockerPorts.SubscriptionServiceDockerPort);
-                break;
-
+            case ContainerType.MessagingService: this.MessagingServicePort = port; break;
+            case ContainerType.SecurityService: this.SecurityServicePort = port; break;
+            case ContainerType.CallbackHandler: this.CallbackHandlerPort = port; break;
+            case ContainerType.TestHost: this.TestHostServicePort = port; break;
+            case ContainerType.TransactionProcessor: this.TransactionProcessorPort = port; break;
+            case ContainerType.FileProcessor: this.FileProcessorPort = port; break;
+            case ContainerType.TransactionProcessorAcl: this.TransactionProcessorAclPort = port; break;
+            case ContainerType.ConfigurationHost: this.ConfigHostPort = port; break;
+            case ContainerType.ConfigurationService: this.ConfigServicePort = port; break;
+            case ContainerType.EstateManagementUI: this.EstateManagementUiPort = port; break;
+            case ContainerType.SqlServer: this.SqlServerPort = port; break;
+            case ContainerType.EstateReporting: this.EstateReportingPort = port; break;
+            case ContainerType.SubscriptionService: this.SubscriptionServicePort = port; break;
+            default: throw new ArgumentOutOfRangeException(nameof(type), type, "Unsupported container type.");
         }
     }
     
