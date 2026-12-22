@@ -44,7 +44,7 @@ public class DockerHelperCompatibilityTests
     }
 
     [Fact]
-    public void Additional_variables_currently_reject_duplicate_logging_defaults()
+    public void Additional_variables_override_logging_defaults()
     {
         InspectableHelper helper = new();
         helper.AdditionalVariables[ContainerType.CallbackHandler] = new()
@@ -52,7 +52,7 @@ public class DockerHelperCompatibilityTests
             ["Logging:LogLevel:Default"] = "Debug"
         };
 
-        Assert.Throws<ArgumentException>(() => helper.GetAdditionalVariables(ContainerType.CallbackHandler));
+        Assert.Equal("Debug", helper.GetAdditionalVariables(ContainerType.CallbackHandler)["Logging:LogLevel:Default"]);
     }
 
     [Fact]
@@ -68,12 +68,11 @@ public class DockerHelperCompatibilityTests
     }
 
     [Fact]
-    public void Image_override_currently_ignores_unknown_types()
+    public void Image_override_rejects_unknown_types()
     {
         InspectableHelper helper = new();
-        helper.SetImageDetails(ContainerType.NotSet, ("unused:local", false));
-
-        Assert.NotEmpty(helper.GetImageDetails(ContainerType.NotSet).GetErrors());
+        Assert.Throws<ArgumentOutOfRangeException>(() =>
+            helper.SetImageDetails(ContainerType.NotSet, ("unused:local", false)));
     }
 
     [Fact]
