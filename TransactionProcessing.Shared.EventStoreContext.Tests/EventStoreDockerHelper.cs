@@ -3,26 +3,28 @@ using System.Threading;
 using KurrentDB.Client;
 using TransactionProcessing.Shared.IntegrationTesting;
 using TransactionProcessing.Shared.IntegrationTesting.TestContainers;
-using DotNet.Testcontainers.Builders;
-using DotNet.Testcontainers.Containers;
-using DotNet.Testcontainers.Networks;
 
 namespace TransactionProcessing.Shared.EventStoreContext.Tests;
 
 public class EventStoreDockerHelper : TransactionProcessing.Shared.IntegrationTesting.TestContainers.DockerHelper
 {
+    private readonly Guid fixtureId = Guid.NewGuid();
+    private Boolean containersStarted;
+
     public async Task StartContainers(
         Boolean isSecureEventStore,
         String testName,
         CancellationToken cancellationToken)
     {
+        cancellationToken.ThrowIfCancellationRequested();
+        if (this.containersStarted)
+            return;
+
         this.SetHostTraceFolder(testName);
         this.ScenarioName = testName;
         await this.StartContainersForScenarioRun(testName, DockerServices.KurrentDb, cancellationToken);
+        this.containersStarted = true;
     }
-
-    public override Task<INetwork> SetupTestNetwork(String networkName = null, Boolean reuseIfExists = false) =>
-        base.SetupTestNetwork(networkName, true);
 
     protected override IReadOnlyList<IReadOnlyList<DockerServices>> GetStartupGroups() => [];
 
@@ -36,9 +38,9 @@ public class EventStoreDockerHelper : TransactionProcessing.Shared.IntegrationTe
         async Task StartKurrentDb(Boolean secure)
         {
             this.IsSecureKurrentDb = secure;
-            this.KurrentDbContainerName = secure ? "UnitTestKurrentDb_Secure" : "UnitTestKurrentDb_Insecure";
+            this.KurrentDbContainerName = $"unittestkurrentdb_{(secure ? "secure" : "insecure")}_{this.fixtureId:N}";
             await this.StartExtensionContainer(
-                () => this.SetupKurrentDbContainer().WithReuse(true),
+                () => this.SetupKurrentDbContainer(),
                 this.TestNetworks,
                 async (container, token) =>
                 {
