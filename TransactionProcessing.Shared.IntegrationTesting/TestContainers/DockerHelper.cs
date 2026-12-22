@@ -165,6 +165,9 @@ public abstract class DockerHelper : BaseDockerHelper
 
             cancellationToken.ThrowIfCancellationRequested();
             await this.CreateSubscriptions(cancellationToken);
+            cancellationToken.ThrowIfCancellationRequested();
+            await this.OnScenarioStarted(scenarioName, dockerServices, cancellationToken).ConfigureAwait(false);
+            cancellationToken.ThrowIfCancellationRequested();
         }
         catch (Exception startupException)
         {
@@ -206,6 +209,15 @@ public abstract class DockerHelper : BaseDockerHelper
 
         try
         {
+            try
+            {
+                await this.OnScenarioStopping(sharedDockerServices, CancellationToken.None).ConfigureAwait(false);
+            }
+            catch (Exception ex)
+            {
+                cleanupErrors.Add(ex);
+            }
+
             foreach ((DockerServices service, IContainer container)
                      in this.Containers.AsEnumerable().Reverse())
             {
@@ -283,6 +295,24 @@ public abstract class DockerHelper : BaseDockerHelper
                 cleanupErrors);
         }
     }
+
+    /// <summary>
+    /// Runs after container readiness, configuration seeding, projections and subscriptions.
+    /// Startup cancellation is passed through. Failures trigger scenario cleanup.
+    /// </summary>
+    protected virtual Task OnScenarioStarted(
+        String scenarioName,
+        DockerServices dockerServices,
+        CancellationToken cancellationToken) => Task.CompletedTask;
+
+    /// <summary>
+    /// Runs before containers are stopped, including during cleanup of partial startup.
+    /// Cleanup uses a non-cancelled token and continues if the hook fails.
+    /// Shared services are identified by <paramref name="sharedDockerServices"/>.
+    /// </summary>
+    protected virtual Task OnScenarioStopping(
+        DockerServices sharedDockerServices,
+        CancellationToken cancellationToken) => Task.CompletedTask;
 
     protected static IReadOnlyList<(DockerServices service, IContainer container)> RetainSharedContainers(
         IEnumerable<(DockerServices service, IContainer container)> containers,
