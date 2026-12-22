@@ -115,7 +115,6 @@ public abstract class BaseDockerHelper{
 
     protected SqlServerTestRunFixture SharedSqlServerFixture;
 
-    private String sqlTestConnString;
     
     protected BaseDockerHelper(Boolean skipHealthChecks=false) {
         this.SkipHealthChecks = skipHealthChecks;
@@ -673,42 +672,31 @@ public abstract class BaseDockerHelper{
 
     public abstract Task StopContainersForScenarioRun(DockerServices sharedDockerServices);
 
-    protected void CheckSqlConnection(IContainer databaseServerContainer){
-        // Try opening a connection
-        this.Trace("About to SQL Server Container is running");
-        if (String.IsNullOrEmpty(this.sqlTestConnString)) {
-            UInt16 sqlServerEndpoint = databaseServerContainer.GetMappedPublicPort("1433");
+    private String GetSqlTestConnectionString(IContainer container)
+    {
+        UInt16 port = container.GetMappedPublicPort(DockerPorts.SqlServerDockerPort);
+        SqlConnectionStringBuilder connectionString = new()
+        {
+            DataSource = $"127.0.0.1,{port}",
+            InitialCatalog = "master",
+            UserID = this.SqlCredentials.usename,
+            Password = this.SqlCredentials.password,
+            Encrypt = false
+        };
+        return connectionString.ConnectionString;
+    }
 
-            String server = "127.0.0.1";
-            String database = "master";
-            String user = this.SqlCredentials.usename;
-            String password = this.SqlCredentials.password;
-            String port = sqlServerEndpoint.ToString();
+    [Obsolete("Use the CheckSqlConnection overload with a cancellation token instead.")]
+    protected void CheckSqlConnection(IContainer databaseServerContainer) =>
+        this.CheckSqlConnection(databaseServerContainer, CancellationToken.None).GetAwaiter().GetResult();
 
-            this.sqlTestConnString = $"server={server},{port};user id={user}; password={password}; database={database};Encrypt=False";
-            this.Trace($"Connection String {RedactConnectionString(this.sqlTestConnString)}");
-        }
-
-        SqlConnection connection = new(this.sqlTestConnString);
-        try{
-            connection.Open();
-
-            SqlCommand command = connection.CreateCommand();
-            command.CommandText = "SELECT 1;";
-            command.Prepare();
-            command.ExecuteNonQuery();
-
-            this.Trace("Connection Opened");
-
-            connection.Close();
-            this.Trace("SQL Server Container Running");
-        }
-        catch(SqlException){
-            if (connection.State == ConnectionState.Open){
-                connection.Close();
-            }
-            throw;
-        }
+    protected async Task CheckSqlConnection(IContainer container, CancellationToken cancellationToken)
+    {
+        await using SqlConnection connection = new(this.GetSqlTestConnectionString(container));
+        await connection.OpenAsync(cancellationToken).ConfigureAwait(false);
+        await using SqlCommand command = connection.CreateCommand();
+        command.CommandText = "SELECT 1;";
+        await command.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false);
     }
 
     protected virtual KurrentDBClientSettings ConfigureKurrentDbSettings(String username = "admin", String password="changeit"){
@@ -787,22 +775,21 @@ public abstract class BaseDockerHelper{
     protected async Task DoSqlServerHealthCheck(
         IContainer containerService,
         CancellationToken cancellationToken){
-        // Try opening a connection
         const int maxRetries = 10;
-        bool connected = false;
+        SqlException? lastException = null;
 
         for (int attempt = 1; attempt <= maxRetries; attempt++)
         {
+            cancellationToken.ThrowIfCancellationRequested();
             try
             {
                 this.Trace($"Connection attempt {attempt}");
-
-                CheckSqlConnection(containerService);
-                connected = true;
-                break;
+                await this.CheckSqlConnection(containerService, cancellationToken).ConfigureAwait(false);
+                return;
             }
             catch (SqlException ex)
             {
+                lastException = ex;
                 this.Logger.LogError(ex);
 
                 if (attempt < maxRetries)
@@ -812,45 +799,33 @@ public abstract class BaseDockerHelper{
             }
         }
 
-        if (!connected)
-        {
-            throw new ApplicationException(
-                $"Database container not started after {maxRetries} attempts");
-        }
+        throw new ApplicationException(
+            $"SQL Server did not accept a connection after {maxRetries} attempts.", lastException);
     }
     protected async Task DoEventStoreHealthCheck(CancellationToken cancellationToken){
-        String scheme = this.IsSecureKurrentDb switch
+        String scheme = this.IsSecureKurrentDb ? "https" : "http";
+        foreach (String endpoint in new[] { "ping", "info" })
         {
-            true => "https",
-            _ => "http"
-        };
-        this.Trace("About to do event store ping");
-        await Retry.For(async cancellationToken =>
-        {
-            cancellationToken.ThrowIfCancellationRequested();
-            String url = $"{scheme}://127.0.0.1:{this.KurrentDbHttpPort}/ping";
-
-            using HttpResponseMessage pingResponse = await KurrentDbHealthCheckClient.GetAsync(url, cancellationToken).ConfigureAwait(false);
-            pingResponse.StatusCode.ShouldBe(HttpStatusCode.OK);
-        },
-                        cancellationToken,
-                        TimeSpan.FromSeconds(300),
-                        TimeSpan.FromSeconds(30)).ConfigureAwait(false);
-
-        this.Trace("About to do event store info");
-
-        await Retry.For(async cancellationToken =>
-        {
-            cancellationToken.ThrowIfCancellationRequested();
-            String url = $"{scheme}://127.0.0.1:{this.KurrentDbHttpPort}/info";
-
-            using HttpResponseMessage infoResponse = await KurrentDbHealthCheckClient.GetAsync(url, cancellationToken).ConfigureAwait(false);
-
-            infoResponse.StatusCode.ShouldBe(HttpStatusCode.OK);
-            String infoData = await infoResponse.Content.ReadAsStringAsync(cancellationToken).ConfigureAwait(false);
-
-            this.Trace(infoData);
-        }, cancellationToken);
+            String url = $"{scheme}://127.0.0.1:{this.KurrentDbHttpPort}/{endpoint}";
+            try
+            {
+                await Retry.For(async token =>
+                {
+                    token.ThrowIfCancellationRequested();
+                    using HttpResponseMessage response = await KurrentDbHealthCheckClient.GetAsync(url, token).ConfigureAwait(false);
+                    if (response.StatusCode != HttpStatusCode.OK)
+                        throw new HttpRequestException($"KurrentDB returned {(Int32)response.StatusCode} from [{url}].");
+                    if (endpoint == "info")
+                        this.Trace(await response.Content.ReadAsStringAsync(token).ConfigureAwait(false));
+                }, cancellationToken,
+                    endpoint == "ping" ? TimeSpan.FromSeconds(300) : null,
+                    endpoint == "ping" ? TimeSpan.FromSeconds(30) : null).ConfigureAwait(false);
+            }
+            catch (Exception exception) when (!cancellationToken.IsCancellationRequested)
+            {
+                throw new InvalidOperationException($"KurrentDB readiness check failed at [{url}].", exception);
+            }
+        }
     }
 
     private static HttpClient CreateKurrentDbHealthCheckClient()
@@ -869,14 +844,22 @@ public abstract class BaseDockerHelper{
 
     protected async Task DoHealthCheck(
         ContainerType containerType,
-        CancellationToken cancellationToken) {
-        if (!DockerServiceCatalog.TryGet(containerType, out DockerServiceMetadata? service) ||
-            service?.Readiness != DockerReadiness.HttpsHealth)
+        CancellationToken cancellationToken) =>
+        await this.DoHttpHealthCheck(containerType, "https", cancellationToken).ConfigureAwait(false);
+
+    protected async Task DoHttpHealthCheck(
+        ContainerType containerType,
+        String scheme,
+        CancellationToken cancellationToken)
+    {
+        if (!DockerServiceCatalog.TryGet(containerType, out _))
         {
             return;
         }
 
-        String scheme = "https";
+        if (scheme != "http" && scheme != "https")
+            throw new ArgumentException("Health check scheme must be http or https.", nameof(scheme));
+
         Int32 hostPort = this.GetHostPort(containerType) ?? 0;
 
         String healthCheckUri = $"{scheme}://127.0.0.1:{hostPort}/healthui";
@@ -1156,16 +1139,41 @@ public abstract class BaseDockerHelper{
     protected static Boolean RequiresConfigurationServiceAddress(DockerServices service) =>
         service != DockerServices.KurrentDb && service != DockerServices.SqlServer;
 
+    protected virtual DockerReadiness GetReadinessPolicy(DockerServices service) =>
+        DockerServiceCatalog.Get(service).Readiness;
+
+    internal DockerReadiness ResolveReadinessPolicy(DockerServices service, Boolean skipHealthChecks)
+    {
+        _ = DockerServiceCatalog.Get(service);
+        if (skipHealthChecks)
+            return DockerReadiness.None;
+
+        DockerReadiness policy = this.GetReadinessPolicy(service);
+        if (!Enum.IsDefined(policy))
+            throw new InvalidOperationException($"Unknown readiness policy [{policy}] for [{service}].");
+        return policy;
+    }
+
+    protected Task<IContainer> StartContainer2(
+        Func<ContainerBuilder> buildContainerFunc,
+        List<INetwork> networkServices,
+        DockerServices dockerService,
+        CancellationToken cancellationToken) =>
+        this.StartContainer2(buildContainerFunc, networkServices, dockerService, cancellationToken, this.SkipHealthChecks);
+
     protected async Task<IContainer> StartContainer2(
         Func<ContainerBuilder> buildContainerFunc,
         List<INetwork> networkServices,
         DockerServices dockerService,
-        CancellationToken cancellationToken){
+        CancellationToken cancellationToken,
+        Boolean skipHealthChecks){
         if ((this.RequiredDockerServices & dockerService) != dockerService)
         {
             return default;
         }
 
+        DockerServiceMetadata service = DockerServiceCatalog.Get(dockerService);
+        DockerReadiness readiness = this.ResolveReadinessPolicy(dockerService, skipHealthChecks);
         IContainer builtContainer = default;
         Boolean containerStarted = false;
 
@@ -1208,7 +1216,6 @@ public abstract class BaseDockerHelper{
             this.Trace($"{dockerService} Container Started");
             
             //  Do a health check here
-            DockerServiceMetadata service = DockerServiceCatalog.Get(dockerService);
             ContainerType type = service.ContainerType;
 
             lock (this.ContainerStateLock)
@@ -1216,13 +1223,13 @@ public abstract class BaseDockerHelper{
                 this.SetHostPortForService(type, builtContainer);
             }
 
-            if (this.SkipHealthChecks) {
+            if (readiness == DockerReadiness.None) {
                 this.Trace($"Container [{buildContainerFunc.Method.Name}] health check skipped");
             }
                 
             else {
              
-                switch (service.Readiness)
+                switch (readiness)
                 {
                     case DockerReadiness.KurrentDb:
                          await DoEventStoreHealthCheck(cancellationToken);
@@ -1233,8 +1240,13 @@ public abstract class BaseDockerHelper{
                     case DockerReadiness.HttpsHealth:
                          await this.DoHealthCheck(type, cancellationToken);
                         break;
+                    case DockerReadiness.HttpHealth:
+                        await this.DoHttpHealthCheck(type, "http", cancellationToken);
+                        break;
                     case DockerReadiness.None:
                         break;
+                    default:
+                        throw new ArgumentOutOfRangeException(nameof(readiness), readiness, "Unknown readiness policy.");
                 }
             }
 

@@ -26,3 +26,11 @@ These rules change duplicate setting handling, which previously sometimes threw,
 `CreateContainerBuilder` resolves the configured image, names the container, applies its environment and binds its port. SQL and KurrentDB use this method and keep their own settings and mounts.
 
 `CreateApplicationContainerBuilder` also configures HTTPS and mounts the trace folder and integration certificate. Service builders supply their own environment settings and remain virtual. Derived helpers can use either method when extending the shared builders.
+
+## Readiness
+
+The service catalogue supplies the default readiness policy. SQL waits for a connection and query, KurrentDB checks its ping and info endpoints, and application services use HTTPS health checks. SubscriptionService has no readiness check by default.
+
+Derived helpers can override `GetReadinessPolicy(DockerServices service)` to select `None`, `HttpHealth`, `HttpsHealth`, `Sql` or `KurrentDb` for an individual service. Return the base policy for other services. HTTP and HTTPS checks use the health endpoint and require a healthy response.
+
+Set `SkipHealthChecks` before starting a scenario to skip all shared readiness checks. The value is captured at startup. Changes made by a container builder no longer affect that scenario and the original value is restored after startup. Helpers that previously changed the flag inside a builder should move that decision to `GetReadinessPolicy`. Their own post-start waits still run.
