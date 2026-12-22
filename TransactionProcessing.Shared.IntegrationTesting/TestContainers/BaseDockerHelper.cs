@@ -686,16 +686,11 @@ public abstract class BaseDockerHelper{
         return connectionString.ConnectionString;
     }
 
-    protected void CheckSqlConnection(IContainer databaseServerContainer)
-    {
-        using SqlConnection connection = new(this.GetSqlTestConnectionString(databaseServerContainer));
-        connection.Open();
-        using SqlCommand command = connection.CreateCommand();
-        command.CommandText = "SELECT 1;";
-        command.ExecuteNonQuery();
-    }
+    [Obsolete("Use CheckSqlConnectionAsync with a cancellation token instead.")]
+    protected void CheckSqlConnection(IContainer databaseServerContainer) =>
+        this.CheckSqlConnectionAsync(databaseServerContainer, CancellationToken.None).GetAwaiter().GetResult();
 
-    private async Task CheckSqlConnectionAsync(IContainer container, CancellationToken cancellationToken)
+    protected async Task CheckSqlConnectionAsync(IContainer container, CancellationToken cancellationToken)
     {
         await using SqlConnection connection = new(this.GetSqlTestConnectionString(container));
         await connection.OpenAsync(cancellationToken).ConfigureAwait(false);
