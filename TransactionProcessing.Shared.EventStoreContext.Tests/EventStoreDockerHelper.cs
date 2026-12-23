@@ -33,12 +33,6 @@ public class EventStoreDockerHelper : TransactionProcessing.Shared.IntegrationTe
 
     public override Task CreateSubscriptions(CancellationToken cancellationToken) => Task.CompletedTask;
 
-    protected override async Task OnScenarioStarted(
-        String scenarioName, DockerServices services, CancellationToken cancellationToken)
-    {
-        // Nothing actually needed here
-    }
-
     public override async Task StartContainersForScenarioRun(
         String scenarioName,
         DockerServices services,
