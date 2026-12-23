@@ -63,36 +63,20 @@ public sealed class SqlServerTestRunFixture : IAsyncDisposable
             .WithName($"shared-test-run-{runId}")
             .WithLabel("test-run-id", runId)
             .Build();
-        IContainer container;
-        try
-        {
-            container = new ContainerBuilder(SqlServerImage)
-                .WithName(containerName)
-                .WithNetwork(network)
-                .WithNetworkAliases(containerName)
-                .WithEnvironment("ACCEPT_EULA", "Y")
-                .WithEnvironment("SA_PASSWORD", SqlServerPassword)
-                .WithPortBinding(DockerPorts.SqlServerDockerPort, true)
-                .Build();
-        }
-        catch (Exception startupException)
-        {
-            try
-            {
-                await network.DisposeAsync().ConfigureAwait(false);
-            }
-            catch (Exception cleanupException)
-            {
-                throw new AggregateException("SQL fixture creation and network cleanup failed.", startupException, cleanupException);
-            }
-            throw;
-        }
+        IContainer container = new ContainerBuilder(SqlServerImage)
+            .WithName(containerName)
+            .WithNetwork(network)
+            .WithNetworkAliases(containerName)
+            .WithEnvironment("ACCEPT_EULA", "Y")
+            .WithEnvironment("SA_PASSWORD", SqlServerPassword)
+            .WithPortBinding(DockerPorts.SqlServerPort, true)
+            .Build();
         SqlServerTestRunFixture fixture = new(runId, startedAt, containerName, container, network);
 
         try
         {
             await container.StartAsync(cancellationToken).ConfigureAwait(false);
-            fixture.MappedPort = container.GetMappedPublicPort(DockerPorts.SqlServerDockerPort);
+            fixture.MappedPort = container.GetMappedPublicPort(DockerPorts.SqlServerPort);
             await fixture.WaitForReadiness(cancellationToken).ConfigureAwait(false);
             return fixture;
         }

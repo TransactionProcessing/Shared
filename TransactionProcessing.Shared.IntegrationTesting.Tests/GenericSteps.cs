@@ -1,4 +1,4 @@
-﻿using TransactionProcessing.Shared.IntegrationTesting.TestContainers;
+﻿using TransactionProcessing.Shared.IntegrationTesting.Docker;
 
 namespace TransactionProcessing.Shared.IntegrationTesting.Tests;
 
@@ -6,14 +6,10 @@ using Logger;
 using NLog;
 using Reqnroll;
 
-public class TestDockerHelper : DockerHelper{
+public class TestDockerHelper : NewDockerHelper{
     public TestDockerHelper()
     {
         this.SetImageDetails(ContainerType.ConfigurationService, ("configurationservice:latest", false));
-    }
-
-    public override async Task CreateSubscriptions(CancellationToken cancellationToken){
-        // Nothing here
     }
 }
 
@@ -37,39 +33,40 @@ public class GenericSteps
         String scenarioName = this.ScenarioContext.ScenarioInfo.Title.Replace(" ", String.Empty);
         NlogLogger logger = new();
         logger.Initialise(LogManager.GetLogger(scenarioName), scenarioName);
-        LogManager.Setup().SetupLogFactory(setup =>
-            setup.AddCallSiteHiddenAssembly(typeof(NlogLogger).Assembly));
+        LogManager.Setup().SetupLogFactory(setup => setup.AddCallSiteHiddenAssembly(typeof(NlogLogger).Assembly));
 
         this.TestingContext.DockerHelper = new TestDockerHelper();
         this.TestingContext.DockerHelper.Logger = logger;
 
-        DockerServices services = DockerServices.SqlServer | DockerServices.KurrentDb | DockerServices.MessagingService | DockerServices.SecurityService |
-                                  DockerServices.CallbackHandler | DockerServices.FileProcessor |
-                                  DockerServices.TestHost | DockerServices.TransactionProcessor |
-                                  DockerServices.TransactionProcessorAcl | DockerServices.ConfigurationHost | 
-                                  DockerServices.EstateManagementUI | DockerServices.EstateReporting | DockerServices.SubscriptionService |
-                                  DockerServices.ConfigurationService;
+        DockerServices services = DockerServices.SqlServer 
+                                  | DockerServices.KurrentDb 
+                                  | DockerServices.MessagingService 
+                                  | DockerServices.SecurityService 
+                                  | DockerServices.CallbackHandler 
+                                  | DockerServices.FileProcessor 
+                                  | DockerServices.TestHost 
+                                  | DockerServices.TransactionProcessor 
+                                  | DockerServices.TransactionProcessorAcl 
+                                  | DockerServices.ConfigurationHost 
+                                  | DockerServices.EstateManagementUI 
+                                  | DockerServices.EstateReporting 
+                                  | DockerServices.SubscriptionService 
+                                  | DockerServices.ConfigurationService
+                                  ;
 
         this.TestingContext.Logger = logger;
         this.TestingContext.Logger.LogInformation("About to Start Containers for Scenario Run");
         this.TestingContext.DockerHelper.ScenarioName = scenarioName;
         System.Diagnostics.Stopwatch startupTimer = System.Diagnostics.Stopwatch.StartNew();
-        Setup.RecordInfrastructureStartupStarted();
+        
         try
         {
-            this.TestingContext.DockerHelper.UseSharedSqlServer(
-                await Setup.GetSqlServerFixtureAsync().ConfigureAwait(false));
-            await this.TestingContext.DockerHelper.StartContainersForScenarioRun(
-                scenarioName,
-                services,
-                CancellationToken.None).ConfigureAwait(false);
+            await this.TestingContext.DockerHelper.StartContainersForScenarioRun(scenarioName, services, CancellationToken.None).ConfigureAwait(false);
         }
         finally
         {
             startupTimer.Stop();
-            Setup.RecordInfrastructureStartupCompleted();
-            this.TestingContext.Logger.LogInformation(
-                $"Scenario infrastructure startup completed in {startupTimer.Elapsed.TotalSeconds:N1}s");
+            this.TestingContext.Logger.LogInformation($"Scenario infrastructure startup completed in {startupTimer.Elapsed.TotalSeconds:N1}s");
         }
         this.TestingContext.Logger.LogInformation("Containers for Scenario Run Started");
     }

@@ -1,12 +1,13 @@
 using System.Diagnostics;
-using System.Threading;
 using KurrentDB.Client;
 using TransactionProcessing.Shared.IntegrationTesting;
-using TransactionProcessing.Shared.IntegrationTesting.TestContainers;
+using DotNet.Testcontainers.Builders;
+using DotNet.Testcontainers.Containers;
+using DotNet.Testcontainers.Networks;
 
 namespace TransactionProcessing.Shared.EventStoreContext.Tests;
 
-public class EventStoreDockerHelper : TransactionProcessing.Shared.IntegrationTesting.TestContainers.DockerHelper
+public class EventStoreDockerHelper : TransactionProcessing.Shared.IntegrationTesting.Docker.NewDockerHelper
 {
     private readonly Guid fixtureId = Guid.NewGuid();
     private Boolean containersStarted;
@@ -32,44 +33,40 @@ public class EventStoreDockerHelper : TransactionProcessing.Shared.IntegrationTe
 
     public override Task CreateSubscriptions(CancellationToken cancellationToken) => Task.CompletedTask;
 
-    protected override async Task OnScenarioStarted(
-        String scenarioName, DockerServices services, CancellationToken cancellationToken)
+    public override async Task StartContainersForScenarioRun(
+        String scenarioName,
+        DockerServices services,
+        CancellationToken cancellationToken)
     {
-        async Task StartKurrentDb(Boolean secure)
+        cancellationToken.ThrowIfCancellationRequested();
+        this.TestId = Guid.NewGuid();
+        String networkName = $"eventstoretestnetwork{this.TestId:N}";
+        INetwork networkService = await this.SetupTestNetwork(networkName, true);
+        this.SetupContainerNames();
+
+        this.RequiredDockerServices = services;
+        
+        ContainerBuilder SetupInsecureEventStoreContainerLocal()
         {
-            this.IsSecureKurrentDb = secure;
-            this.KurrentDbContainerName = $"unittestkurrentdb_{(secure ? "secure" : "insecure")}_{this.fixtureId:N}";
-            await this.StartExtensionContainer(
-                () => this.SetupKurrentDbContainer(),
-                this.TestNetworks,
-                async (container, token) =>
-                {
-                    this.KurrentDbHttpPort = container.GetMappedPublicPort(DockerPorts.KurrentDbHttpDockerPort);
-                    if (secure)
-                        this.KurrentDbSecureHttpPort = this.KurrentDbHttpPort;
-                    await this.DoEventStoreHealthCheck(token).ConfigureAwait(false);
-                },
-                cancellationToken).ConfigureAwait(false);
+            this.ContainerNames[ContainerType.KurrentDb] = "UnitTestKurrentDb_Insecure";
+            
+            return this.ConfigureKurrentDbContainer().WithReuse(true);
         }
 
-        await StartKurrentDb(true).ConfigureAwait(false);
-        await StartKurrentDb(false).ConfigureAwait(false);
+        await this.StartContainer(SetupInsecureEventStoreContainerLocal,
+                                  new List<INetwork> {
+                                                                networkService
+                                                            },
+                                  DockerServices.KurrentDb,
+                                  cancellationToken);
     }
 
     public KurrentDBClientSettings CreateEventStoreClientSettings(Boolean secureEventStore, TimeSpan? deadline = null, String userName = "admin", String password = "changeit")
     {
-        String connectionString = secureEventStore switch
-        {
-            true => $"esdb://{userName}:{password}@127.0.0.1:{this.KurrentDbSecureHttpPort}?tls=true&tlsVerifyCert=false",
-            _ => $"esdb://{userName}:{password}@127.0.0.1:{this.KurrentDbHttpPort}?tls=false"
-        };
+        String connectionString = $"esdb://{userName}:{password}@127.0.0.1:{this.HostPorts[ContainerType.KurrentDb]}?tls=false";
 
         KurrentDBClientSettings settings = KurrentDBClientSettings.Create(connectionString);
-        settings.ConnectivitySettings.Insecure = secureEventStore switch
-        {
-            true => false,
-            _ => true
-        };
+        settings.ConnectivitySettings.Insecure = true;
         settings.DefaultDeadline = deadline;
 
         if (!secureEventStore)
@@ -88,22 +85,22 @@ public class EventStoreDockerHelper : TransactionProcessing.Shared.IntegrationTe
 
     public Task PauseKurrentDbContainer()
     {
-        return this.RunDockerCommand($"pause {this.KurrentDbContainerName}");
+        return this.RunDockerCommand($"pause {this.ContainerNames[ContainerType.KurrentDb]}");
     }
 
     public Task UnpauseKurrentDbContainer()
     {
-        return this.RunDockerCommand($"unpause {this.KurrentDbContainerName}");
+        return this.RunDockerCommand($"unpause {this.ContainerNames[ContainerType.KurrentDb]}");
     }
 
     public Task StopEventStoreContainer()
     {
-        return this.RunDockerCommand($"stop -t 0 {this.KurrentDbContainerName}");
+        return this.RunDockerCommand($"stop -t 0 {this.ContainerNames[ContainerType.KurrentDb]}");
     }
 
     public Task StartKurrentDbContainer()
     {
-        return this.RunDockerCommand($"start {this.KurrentDbContainerName}");
+        return this.RunDockerCommand($"start {this.ContainerNames[ContainerType.KurrentDb]}");
     }
 
     private async Task RunDockerCommand(String arguments)
