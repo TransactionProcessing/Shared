@@ -9,42 +9,32 @@ namespace TransactionProcessing.Shared.EventStoreContext.Tests;
 
 public class EventStoreDockerHelper : TransactionProcessing.Shared.IntegrationTesting.Docker.NewDockerHelper
 {
+    private readonly Guid fixtureId = Guid.NewGuid();
+    private Boolean containersStarted;
+
     public async Task StartContainers(
         Boolean isSecureEventStore,
         String testName,
         CancellationToken cancellationToken)
     {
+        cancellationToken.ThrowIfCancellationRequested();
+        if (this.containersStarted)
+            return;
+
         this.SetHostTraceFolder(testName);
         this.ScenarioName = testName;
         await this.StartContainersForScenarioRun(testName, DockerServices.KurrentDb, cancellationToken);
+        this.containersStarted = true;
     }
 
-    public override async Task StopContainersForScenarioRun(DockerServices sharedDockerServices)
-    {
-        if (this.Containers.Any())
-        {
-            this.Containers.Reverse();
+    protected override IReadOnlyList<IReadOnlyList<DockerServices>> GetStartupGroups() => [];
 
-            foreach ((DockerServices, IContainer) containerService in this.Containers)
-            {
-                this.Trace($"Stopping container [{containerService.Item2.Name}]");
-                await containerService.Item2.StopAsync(CancellationToken.None);
-                await containerService.Item2.DisposeAsync();
-                this.Trace($"Container [{containerService.Item2.Name}] stopped");
-            }
-        }
+    protected override Task LoadEventStoreProjections(CancellationToken cancellationToken) => Task.CompletedTask;
 
-        if (this.TestNetworks.Any())
-        {
-            foreach (INetwork networkService in this.TestNetworks)
-            {
-                await networkService.DeleteAsync(CancellationToken.None);
-                await networkService.DisposeAsync();
-            }
-        }
-    }
+    public override Task CreateSubscriptions(CancellationToken cancellationToken) => Task.CompletedTask;
 
-    public override async Task CreateSubscriptions(CancellationToken cancellationToken)
+    protected override async Task OnScenarioStarted(
+        String scenarioName, DockerServices services, CancellationToken cancellationToken)
     {
         // Nothing actually needed here
     }

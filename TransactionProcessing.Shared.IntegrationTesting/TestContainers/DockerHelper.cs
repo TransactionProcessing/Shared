@@ -15,9 +15,31 @@ using System.Threading.Tasks;
 
 public abstract class DockerHelper : BaseDockerHelper
 {
+    private Boolean stoppingHookPending;
+
     protected DockerHelper(Boolean skipHealthChecks=false) :base(skipHealthChecks){
         StringSerialiser.Initialise(new SystemTextJsonSerializer(new System.Text.Json.JsonSerializerOptions()));
     }
+
+    protected Func<ContainerBuilder> GetContainerBuilder(DockerServices service) =>
+        DockerServiceCatalog.Get(service).ContainerType switch
+        {
+            ContainerType.SqlServer => this.ConfigureSqlContainer,
+            ContainerType.KurrentDb => this.SetupKurrentDbContainer,
+            ContainerType.MessagingService => this.SetupMessagingServiceContainer,
+            ContainerType.SecurityService => this.SetupSecurityServiceContainer,
+            ContainerType.CallbackHandler => this.SetupCallbackHandlerContainer,
+            ContainerType.TestHost => this.SetupTestHostContainer,
+            ContainerType.TransactionProcessor => this.SetupTransactionProcessorContainer,
+            ContainerType.FileProcessor => this.SetupFileProcessorContainer,
+            ContainerType.TransactionProcessorAcl => this.SetupTransactionProcessorAclContainer,
+            ContainerType.ConfigurationHost => this.SetupConfigHostContainer,
+            ContainerType.ConfigurationService => this.SetupConfigurationServiceContainer,
+            ContainerType.EstateManagementUI => this.SetupEstateManagementUiContainer,
+            ContainerType.EstateReporting => this.SetupEstateReportingContainer,
+            ContainerType.SubscriptionService => this.SetupSubscriptionServiceContainer,
+            _ => throw new InvalidOperationException($"No container builder exists for [{service}].")
+        };
     
     protected virtual void SetHostTraceFolder(String scenarioName, DateTimeOffset? runStartedAt = null) {
         String ciEnvVar = Environment.GetEnvironmentVariable("CI");
@@ -65,7 +87,11 @@ public abstract class DockerHelper : BaseDockerHelper
         CancellationToken cancellationToken){
 
         cancellationToken.ThrowIfCancellationRequested();
-        this.IntegrationTestCertificate = IntegrationTestCertificate.Create();
+        DockerServiceCatalog.ValidateServices(dockerServices);
+        // A scenario uses one snapshot of the legacy setting, even if a derived builder changes it.
+        Boolean skipHealthChecks = this.SkipHealthChecks;
+        this.IntegrationTestCertificate ??= IntegrationTestCertificate.Create();
+        this.stoppingHookPending = true;
         try
         {
             this.RequiredDockerServices = dockerServices;
@@ -95,7 +121,7 @@ public abstract class DockerHelper : BaseDockerHelper
             if (this.SharedSqlServerFixture is null)
             {
                 testNetwork = await this.SetupTestNetwork();
-                this.TestNetworks.Add(testNetwork);
+                this.RegisterNetwork(testNetwork, DockerResourceOwnership.Owned);
             }
             else
             {
@@ -110,7 +136,7 @@ public abstract class DockerHelper : BaseDockerHelper
             {
                 DateTimeOffset startedAt = DateTimeOffset.UtcNow;
                 this.Trace($"Starting container [{service}]");
-                await StartContainer2(setupContainer, networks, service, cancellationToken);
+                await StartContainer2(setupContainer, networks, service, cancellationToken, skipHealthChecks);
                 if (service == DockerServices.ConfigurationService)
                 {
                     await this.SeedConfigurationServiceAsync(cancellationToken).ConfigureAwait(false);
@@ -120,25 +146,6 @@ public abstract class DockerHelper : BaseDockerHelper
                 this.Trace($"Container [{service}] started in {elapsed.TotalSeconds:N1}s");
             }
 
-            Func<DockerServices, Func<DotNet.Testcontainers.Builders.ContainerBuilder>> setupContainerForService = service => service switch
-            {
-                DockerServices.SqlServer => this.ConfigureSqlContainer,
-                DockerServices.KurrentDb => this.SetupKurrentDbContainer,
-                DockerServices.MessagingService => this.SetupMessagingServiceContainer,
-                DockerServices.SecurityService => this.SetupSecurityServiceContainer,
-                DockerServices.CallbackHandler => this.SetupCallbackHandlerContainer,
-                DockerServices.TestHost => this.SetupTestHostContainer,
-                DockerServices.TransactionProcessor => this.SetupTransactionProcessorContainer,
-                DockerServices.FileProcessor => this.SetupFileProcessorContainer,
-                DockerServices.TransactionProcessorAcl => this.SetupTransactionProcessorAclContainer,
-                DockerServices.ConfigurationHost => this.SetupConfigHostContainer,
-                DockerServices.ConfigurationService => this.SetupConfigurationServiceContainer,
-                DockerServices.EstateManagementUI => this.SetupEstateManagementUiContainer,
-                DockerServices.EstateReporting => this.SetupEstateReportingContainer,
-                DockerServices.SubscriptionService => this.SetupSubscriptionServiceContainer,
-                _ => throw new InvalidOperationException($"No startup plan exists for docker service [{service}]")
-            };
-
             DockerServices servicesForStartup = GetServicesForStartup(
                 this.RequiredDockerServices,
                 this.SharedSqlServerFixture is not null);
@@ -146,15 +153,23 @@ public abstract class DockerHelper : BaseDockerHelper
             foreach (IReadOnlyList<DockerServices> startupGroup in this.GetStartupGroups())
             {
                 cancellationToken.ThrowIfCancellationRequested();
+                foreach (DockerServices service in startupGroup)
+                {
+                    _ = DockerServiceCatalog.Get(service);
+                }
+
                 await Task.WhenAll(startupGroup
                     .Where(service => (servicesForStartup & service) == service)
-                    .Select(service => StartWithTrace(setupContainerForService(service), service)));
+                    .Select(service => StartWithTrace(this.GetContainerBuilder(service), service)));
             }
 
             await this.LoadEventStoreProjections(cancellationToken);
 
             cancellationToken.ThrowIfCancellationRequested();
             await this.CreateSubscriptions(cancellationToken);
+            cancellationToken.ThrowIfCancellationRequested();
+            await this.OnScenarioStarted(scenarioName, dockerServices, cancellationToken).ConfigureAwait(false);
+            cancellationToken.ThrowIfCancellationRequested();
         }
         catch (Exception startupException)
         {
@@ -164,20 +179,25 @@ public abstract class DockerHelper : BaseDockerHelper
             }
             catch (Exception cleanupException)
             {
-                this.DisposeIntegrationTestCertificate();
                 throw new AggregateException(
                     "Scenario container startup failed and cleanup also failed.",
                     startupException,
                     cleanupException);
             }
 
-            this.DisposeIntegrationTestCertificate();
             throw;
+        }
+        finally
+        {
+            this.SkipHealthChecks = skipHealthChecks;
         }
     }
 
     public void DisposeIntegrationTestCertificate()
     {
+        if (this.Containers.Count > 0 || this.TestNetworks.Count > 0)
+            throw new InvalidOperationException("The scenario certificate is still required by retained resources.");
+
         this.IntegrationTestCertificate?.Dispose();
         this.IntegrationTestCertificate = null;
     }
@@ -186,79 +206,73 @@ public abstract class DockerHelper : BaseDockerHelper
     DockerServices sharedDockerServices)
     {
         List<Exception> cleanupErrors = [];
-        List<(DockerServices service, IContainer container)> remainingContainers =
-            RetainSharedContainers(this.Containers, sharedDockerServices).ToList();
-        List<INetwork> remainingNetworks = [];
-
-        try
+        if (this.stoppingHookPending)
         {
-            foreach ((DockerServices service, IContainer container)
-                     in this.Containers.AsEnumerable().Reverse())
+            this.stoppingHookPending = false;
+            try
             {
-                if ((sharedDockerServices & service) == service)
+                await this.OnScenarioStopping(sharedDockerServices, CancellationToken.None).ConfigureAwait(false);
+            }
+            catch (Exception ex)
+            {
+                cleanupErrors.Add(ex);
+            }
+        }
+
+        foreach ((DockerServices service, IContainer container)
+                 in this.Containers.AsEnumerable().Reverse().ToList())
+        {
+            if (this.IsBorrowed(container) ||
+                (service != DockerServices.None && (sharedDockerServices & service) == service))
+            {
+                continue;
+            }
+
+            try
+            {
+                await this.CleanUpContainer(container).ConfigureAwait(false);
+                this.Containers.RemoveAll(entry => ReferenceEquals(entry.Item2, container));
+            }
+            catch (Exception ex)
+            {
+                this.Trace($"Failed to stop container [{service}]");
+                cleanupErrors.Add(ex);
+            }
+        }
+
+        // Retained or failed containers may still depend on the network and certificate.
+        if (this.Containers.Count == 0)
+        {
+            foreach (INetwork network in this.TestNetworks.AsEnumerable().Reverse().ToList())
+            {
+                if (this.IsBorrowed(network))
                 {
+                    this.ReleaseBorrowedNetwork(network);
                     continue;
                 }
 
-                String containerName;
-                try
-                {                   
-                    containerName = container.Name;
-                }
-                catch (InvalidOperationException ex)
-                {
-                    this.Trace($"Skipping unavailable container [{service}] ({ex.Message})");
-                    continue;
-                }
-
                 try
                 {
-                    this.Trace($"Stopping container [{containerName}]");
-
-                    await container.StopAsync(CancellationToken.None);
-                    await container.DisposeAsync();
-
-                    this.Trace($"Container [{containerName}] stopped");
+                    await this.CleanUpNetwork(network).ConfigureAwait(false);
+                    this.TestNetworks.RemoveAll(entry => ReferenceEquals(entry, network));
                 }
                 catch (Exception ex)
                 {
-                    this.Trace($"Failed to stop container [{containerName}]");
+                    this.Trace("Failed to remove Docker network");
                     cleanupErrors.Add(ex);
-                    remainingContainers.Add((service, container));
-                }
-            }
-
-            if (remainingContainers.Count > 0)
-            {
-                remainingNetworks.AddRange(this.TestNetworks);
-            }
-            else
-            {
-                foreach (INetwork network in this.TestNetworks.AsEnumerable().Reverse())
-                {
-                    try
-                    {
-                        await network.DeleteAsync(CancellationToken.None);
-                        await network.DisposeAsync();
-                    }
-                    catch (Exception ex)
-                    {
-                        this.Trace("Failed to remove Docker network");
-                        cleanupErrors.Add(ex);
-                        remainingNetworks.Add(network);
-                    }
                 }
             }
         }
-        finally
-        {
-            this.Containers = remainingContainers;
-            this.TestNetworks = remainingNetworks;
 
-            if ((sharedDockerServices & DockerServices.SecurityService)
-                != DockerServices.SecurityService)
+        if (this.Containers.Count == 0 && this.TestNetworks.Count == 0)
+        {
+            try
             {
                 this.DisposeIntegrationTestCertificate();
+            }
+            catch (Exception ex)
+            {
+                cleanupErrors.Add(ex);
             }
         }
 
@@ -268,6 +282,70 @@ public abstract class DockerHelper : BaseDockerHelper
                 "One or more integration-test resources failed to clean up.",
                 cleanupErrors);
         }
+    }
+
+    /// <summary>
+    /// Runs after container readiness, configuration seeding, projections and subscriptions.
+    /// Startup cancellation is passed through. Failures trigger scenario cleanup.
+    /// </summary>
+    protected virtual Task OnScenarioStarted(
+        String scenarioName,
+        DockerServices dockerServices,
+        CancellationToken cancellationToken) => Task.CompletedTask;
+
+    /// <summary>
+    /// Runs before containers are stopped, including during cleanup of partial startup.
+    /// Cleanup uses a non-cancelled token and continues if the hook fails.
+    /// Shared services are identified by <paramref name="sharedDockerServices"/>.
+    /// </summary>
+    protected virtual Task OnScenarioStopping(
+        DockerServices sharedDockerServices,
+        CancellationToken cancellationToken) => Task.CompletedTask;
+
+    /// <summary>
+    /// Starts an additional scenario container outside the service catalog. The container is registered
+    /// before startup and remains tracked if readiness or cleanup fails. Call from OnScenarioStarted
+    /// so failures participate in the scenario's normal cleanup boundary.
+    /// </summary>
+    protected async Task<IContainer> StartExtensionContainer(
+        Func<ContainerBuilder> buildContainer,
+        IReadOnlyList<INetwork> networks,
+        Func<IContainer, CancellationToken, Task> waitForReadiness,
+        CancellationToken cancellationToken,
+        DockerResourceOwnership ownership = DockerResourceOwnership.Owned)
+    {
+        cancellationToken.ThrowIfCancellationRequested();
+        ContainerBuilder builder = buildContainer();
+        foreach (INetwork network in networks)
+            builder = builder.WithNetwork(network);
+
+        IContainer container = builder.Build();
+        this.RegisterContainer(DockerServices.None, container, ownership);
+        try
+        {
+            await container.StartAsync(cancellationToken).ConfigureAwait(false);
+        }
+        catch (Exception startupException)
+        {
+            if (ownership == DockerResourceOwnership.Owned)
+            {
+                this.MarkContainerForDisposal(container);
+                try
+                {
+                    await this.CleanUpContainer(container).ConfigureAwait(false);
+                    this.Containers.RemoveAll(entry => ReferenceEquals(entry.Item2, container));
+                }
+                catch (Exception cleanupException)
+                {
+                    throw new AggregateException("Extension startup and cleanup failed.", startupException, cleanupException);
+                }
+            }
+            throw;
+        }
+
+        await waitForReadiness(container, cancellationToken).ConfigureAwait(false);
+        cancellationToken.ThrowIfCancellationRequested();
+        return container;
     }
 
     protected static IReadOnlyList<(DockerServices service, IContainer container)> RetainSharedContainers(

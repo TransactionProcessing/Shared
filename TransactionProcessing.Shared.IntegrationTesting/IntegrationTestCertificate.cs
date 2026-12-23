@@ -45,7 +45,26 @@ namespace TransactionProcessing.Shared.IntegrationTesting
         {
             string certificateDirectory = Path.Combine(Path.GetTempPath(), $"securityservice-cert-{Guid.NewGuid():N}");
             Directory.CreateDirectory(certificateDirectory);
+            try
+            {
+                return CreateInDirectory(certificateDirectory);
+            }
+            catch (Exception creationException)
+            {
+                try
+                {
+                    Directory.Delete(certificateDirectory, recursive: true);
+                }
+                catch (Exception cleanupException)
+                {
+                    throw new AggregateException("Certificate creation and cleanup failed.", creationException, cleanupException);
+                }
+                throw;
+            }
+        }
 
+        private static IntegrationTestCertificate CreateInDirectory(string certificateDirectory)
+        {
             using RSA rsa = RSA.Create(2048);
             CertificateRequest request = new CertificateRequest(RootSubjectName, rsa, HashAlgorithmName.SHA256, RSASignaturePadding.Pkcs1);
             request.CertificateExtensions.Add(new X509BasicConstraintsExtension(false, false, 0, true));
@@ -72,7 +91,15 @@ namespace TransactionProcessing.Shared.IntegrationTesting
             File.WriteAllBytes(rootCertificatePath, certificateBytes);
 
             var result = new IntegrationTestCertificate(certificateDirectory, X509CertificateLoader.LoadPkcs12(pfxBytes, PasswordValue, X509KeyStorageFlags.EphemeralKeySet));
-            result.InstallTrustedRoot();
+            try
+            {
+                result.InstallTrustedRoot();
+            }
+            catch
+            {
+                result._certificate.Dispose();
+                throw;
+            }
             return result;
         }
 

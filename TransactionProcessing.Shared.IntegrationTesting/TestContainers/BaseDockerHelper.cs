@@ -27,6 +27,7 @@ using System.Threading;
 using System.Threading.Tasks;
 
 public abstract class BaseDockerHelper{
+    private const String UnsupportedContainerTypeMessage = "Unsupported container type.";
 
     public Boolean SkipHealthChecks;
 
@@ -101,6 +102,111 @@ public abstract class BaseDockerHelper{
 
     protected List<INetwork> TestNetworks;
 
+    private readonly HashSet<IContainer> borrowedContainers = new(ReferenceEqualityComparer.Instance);
+    private readonly HashSet<INetwork> borrowedNetworks = new(ReferenceEqualityComparer.Instance);
+    private readonly HashSet<IContainer> stoppedContainers = new(ReferenceEqualityComparer.Instance);
+    private readonly HashSet<INetwork> deletedNetworks = new(ReferenceEqualityComparer.Instance);
+
+    /// <summary>Registers a container as soon as it is built, before starting it.</summary>
+    protected void RegisterContainer(DockerServices service, IContainer container, DockerResourceOwnership ownership)
+    {
+        if (!Enum.IsDefined(ownership))
+            throw new ArgumentOutOfRangeException(nameof(ownership));
+        lock (this.ContainerStateLock)
+        {
+            this.Containers.Add((service, container));
+            if (ownership == DockerResourceOwnership.Borrowed)
+                this.borrowedContainers.Add(container);
+        }
+    }
+
+    /// <summary>Registers a scenario network. Borrowed networks are never deleted by the helper.</summary>
+    protected void RegisterNetwork(INetwork network, DockerResourceOwnership ownership)
+    {
+        if (!Enum.IsDefined(ownership))
+            throw new ArgumentOutOfRangeException(nameof(ownership));
+        lock (this.ContainerStateLock)
+        {
+            this.TestNetworks.Add(network);
+            if (ownership == DockerResourceOwnership.Borrowed)
+                this.borrowedNetworks.Add(network);
+        }
+    }
+
+    protected Boolean IsBorrowed(IContainer container)
+    {
+        lock (this.ContainerStateLock)
+            return this.borrowedContainers.Contains(container);
+    }
+
+    protected Boolean IsBorrowed(INetwork network)
+    {
+        lock (this.ContainerStateLock)
+            return this.borrowedNetworks.Contains(network);
+    }
+
+    // A failed start may leave a partially created container. Dispose handles its removal.
+    protected void MarkContainerForDisposal(IContainer container)
+    {
+        lock (this.ContainerStateLock)
+            this.stoppedContainers.Add(container);
+    }
+
+    protected async Task CleanUpContainer(IContainer container)
+    {
+        Boolean stopped;
+        lock (this.ContainerStateLock)
+            stopped = this.stoppedContainers.Contains(container);
+
+        if (!stopped)
+        {
+            await container.StopAsync(CancellationToken.None).ConfigureAwait(false);
+            lock (this.ContainerStateLock)
+                this.stoppedContainers.Add(container);
+        }
+
+        await container.DisposeAsync().ConfigureAwait(false);
+        lock (this.ContainerStateLock)
+            this.stoppedContainers.Remove(container);
+    }
+
+    protected async Task CleanUpNetwork(INetwork network)
+    {
+        Boolean deleted;
+        lock (this.ContainerStateLock)
+            deleted = this.deletedNetworks.Contains(network);
+
+        if (!deleted)
+        {
+            await network.DeleteAsync(CancellationToken.None).ConfigureAwait(false);
+            lock (this.ContainerStateLock)
+                this.deletedNetworks.Add(network);
+        }
+
+        await network.DisposeAsync().ConfigureAwait(false);
+        lock (this.ContainerStateLock)
+            this.deletedNetworks.Remove(network);
+    }
+
+    /// <summary>Releases the helper's reference after the external owner has finished with the resource.</summary>
+    protected void ReleaseBorrowedContainer(IContainer container)
+    {
+        lock (this.ContainerStateLock)
+        {
+            if (this.borrowedContainers.Remove(container))
+                this.Containers.RemoveAll(entry => ReferenceEquals(entry.Item2, container));
+        }
+    }
+
+    protected void ReleaseBorrowedNetwork(INetwork network)
+    {
+        lock (this.ContainerStateLock)
+        {
+            if (this.borrowedNetworks.Remove(network))
+                this.TestNetworks.RemoveAll(entry => ReferenceEquals(entry, network));
+        }
+    }
+
     protected String TransactionProcessorAclContainerName;
     
     protected Int32 TransactionProcessorAclPort;
@@ -113,7 +219,6 @@ public abstract class BaseDockerHelper{
 
     protected SqlServerTestRunFixture SharedSqlServerFixture;
 
-    private String sqlTestConnString;
     
     protected BaseDockerHelper(Boolean skipHealthChecks=false) {
         this.SkipHealthChecks = skipHealthChecks;
@@ -130,61 +235,58 @@ public abstract class BaseDockerHelper{
             }),
             message => this.Trace(message));
         
-        this.ImageDetails.Add(ContainerType.SqlServer, ("mcr.microsoft.com/mssql/server:2025-latest", true));
-        this.ImageDetails.Add(ContainerType.KurrentDb, ("kurrentplatform/kurrentdb:26.2.2", true));
-        this.ImageDetails.Add(ContainerType.MessagingService, ("stuartferguson/messagingservice:master", true));
-        this.ImageDetails.Add(ContainerType.SecurityService, ("stuartferguson/securityservice:master", true));
-        this.ImageDetails.Add(ContainerType.CallbackHandler, ("stuartferguson/callbackhandler:master", true));
-        this.ImageDetails.Add(ContainerType.TestHost, ("stuartferguson/testhosts:master", true));
-        this.ImageDetails.Add(ContainerType.TransactionProcessor, ("stuartferguson/transactionprocessor:master", true));
-        this.ImageDetails.Add(ContainerType.FileProcessor, ("stuartferguson/fileprocessor:master", true));
-        this.ImageDetails.Add(ContainerType.TransactionProcessorAcl, ("stuartferguson/transactionprocessoracl:master", true));
-        this.ImageDetails.Add(ContainerType.ConfigurationHost, ("stuartferguson/mobileconfiguration:master", true));
-        this.ImageDetails.Add(ContainerType.ConfigurationService, ("stuartferguson/configurationservice:master", true));
-        this.ImageDetails.Add(ContainerType.EstateManagementUI, ("stuartferguson/estatemanagementui:master", true));
-        this.ImageDetails.Add(ContainerType.EstateReporting, ("stuartferguson/estatereportingapi:master", true));
-        this.ImageDetails.Add(ContainerType.SubscriptionService, ("stuartferguson/subscriptionservice:master", true));
+        foreach (DockerServiceMetadata service in DockerServiceCatalog.Services)
+        {
+            this.ImageDetails.Add(service.ContainerType, (service.Image, true));
+        }
 
         this.HostPorts = new Dictionary<ContainerType, Int32>();
     }
 
     public Boolean IsSecureKurrentDb { get; protected set; }
 
-    public virtual Dictionary<String,String> GetAdditionalVariables(ContainerType containerType){
-        Dictionary<String, String> result = new();
-
-        Dictionary<String, String>? additional = this.AdditionalVariables.SingleOrDefault(a => a.Key == containerType).Value;
-        if (additional != null){
-            foreach (KeyValuePair<String, String> item in additional) {
-                result.Add(item.Key, item.Value);
-            }
+    // Later layers replace earlier values. Return a new dictionary so overrides never mutate their inputs.
+    protected static Dictionary<String, String> MergeEnvironmentVariables(
+        params IEnumerable<KeyValuePair<String, String>>?[] layers)
+    {
+        Dictionary<String, String> result = new(StringComparer.OrdinalIgnoreCase);
+        foreach (IEnumerable<KeyValuePair<String, String>>? layer in layers)
+        {
+            if (layer is null) continue;
+            foreach (KeyValuePair<String, String> item in layer)
+                result[item.Key] = item.Value;
         }
-
-        result.Add("Logging:LogLevel:Microsoft","Information");
-        result.Add("Logging:LogLevel:Default","Information");
-        result.Add("Logging:EventLog:LogLevel","Default=None");
-
-        (String serviceId, String name) healthData = containerType switch {
-                                                         ContainerType.CallbackHandler => ("callback-handler", "Callback Handler"),
-                                                         ContainerType.MessagingService => ("messaging-service", "Messaging Service"),
-                                                         ContainerType.SecurityService => ("security-service", "Security Service"),
-                                                         ContainerType.TestHost => ("test-hosts", "Test Hosts"),
-                                                         ContainerType.TransactionProcessor => ("transaction-processor", "Transaction Processor"),
-                                                         ContainerType.FileProcessor => ("file-processor", "File Processor"),
-                                                         ContainerType.TransactionProcessorAcl => ("transaction-processor-acl", "Transaction Processor ACL"),
-                                                         ContainerType.ConfigurationHost => ("mobile-configuration", "Mobile Configuration"),
-                                                         ContainerType.ConfigurationService => ("configuration-service", "Configuration Service"),
-                                                         ContainerType.EstateManagementUI => ("estate-management-ui", "Estate Management UI"),
-                                                         ContainerType.EstateReporting => ("estate-reporting-api", "Estate Reporting"),
-                                                         //ContainerType.SubscriptionService => ("callback-handler", "Callback Handler"),
-                                                         _ => default((String, String))
-                                                     };
-        if (healthData != default){
-            result.Add("HealthMonitoring:Service:ServiceId", healthData.serviceId);
-            result.Add("HealthMonitoring:Service:Name", healthData.name);
-        }
-
         return result;
+    }
+
+    public virtual Dictionary<String,String> GetAdditionalVariables(ContainerType containerType){
+        Dictionary<String, String> defaults = new()
+        {
+            ["Logging:LogLevel:Microsoft"] = "Information",
+            ["Logging:LogLevel:Default"] = "Information",
+            ["Logging:EventLog:LogLevel"] = "Default=None"
+        };
+
+        if (DockerServiceCatalog.TryGet(containerType, out DockerServiceMetadata? service) &&
+            service?.HealthServiceId is not null && service.HealthServiceName is not null)
+        {
+            defaults["HealthMonitoring:Service:ServiceId"] = service.HealthServiceId;
+            defaults["HealthMonitoring:Service:Name"] = service.HealthServiceName;
+        }
+
+        this.AdditionalVariables.TryGetValue(containerType, out Dictionary<String, String>? scenario);
+        return MergeEnvironmentVariables(defaults, scenario);
+    }
+
+    protected Dictionary<String, String> BuildEnvironmentVariables(
+        ContainerType containerType,
+        Dictionary<String, String> serviceDefaults,
+        Boolean includeCommon = true)
+    {
+        Dictionary<String, String>? common = includeCommon ? this.GetCommonEnvironmentVariables() : null;
+        Dictionary<String, String> derived = this.GetAdditionalVariables(containerType);
+        this.AdditionalVariables.TryGetValue(containerType, out Dictionary<String, String>? scenario);
+        return MergeEnvironmentVariables(common, serviceDefaults, derived, scenario);
     }
 
     public virtual Dictionary<String, String> GetCommonEnvironmentVariables(){
@@ -298,41 +400,57 @@ public abstract class BaseDockerHelper{
         throw new InvalidOperationException(result.GetErrors().FirstOrDefault()?.Message ?? "An uninitialized result has no outcome.");
     }
 
-    public void SetHostPort(ContainerType key, Int32 hostPort){
-        KeyValuePair<ContainerType, Int32> details = this.HostPorts.SingleOrDefault(c => c.Key == key);
-        if (!details.Equals(default(KeyValuePair<ContainerType, (String, Boolean)>))){
-            // Found so we can overwrite
+    public void SetHostPort(ContainerType key, Int32 hostPort)
+    {
+        if (!DockerServiceCatalog.TryGet(key, out _))
+            throw new ArgumentOutOfRangeException(nameof(key), key, UnsupportedContainerTypeMessage);
+        if (hostPort is < 0 or > 65535)
+            throw new ArgumentOutOfRangeException(nameof(hostPort), hostPort, "Port must be between 0 and 65535.");
+
+        if (hostPort == 0)
+            this.HostPorts.Remove(key);
+        else
             this.HostPorts[key] = hostPort;
-        }
-        else{
-            this.HostPorts.Add(key, hostPort);
-        }
     }
 
-    public void SetImageDetails(ContainerType key,
-                                (String imageName, Boolean useLatest) newDetails){
-        KeyValuePair<ContainerType, (String imageName, Boolean useLatest)> details = this.ImageDetails.SingleOrDefault(c => c.Key == key);
-        if (!details.Equals(default(KeyValuePair<ContainerType, (String, Boolean)>))){
-            // Found so we can overwrite
-            this.ImageDetails[key] = newDetails;
-        }
+    public void SetImageDetails(ContainerType key, (String imageName, Boolean useLatest) newDetails)
+    {
+        if (!DockerServiceCatalog.TryGet(key, out _))
+            throw new ArgumentOutOfRangeException(nameof(key), key, UnsupportedContainerTypeMessage);
+        if (String.IsNullOrWhiteSpace(newDetails.imageName) || newDetails.imageName.Any(Char.IsWhiteSpace))
+            throw new ArgumentException("Image name must be nonempty and contain no whitespace.", nameof(newDetails));
+
+        this.ImageDetails[key] = newDetails;
     }
 
-    public virtual ContainerBuilder SetupCallbackHandlerContainer(){
-        this.Trace("About to Start Callback Handler Container");
+    protected ContainerBuilder BindHostPort(ContainerBuilder builder, ContainerType type, Int32 containerPort) =>
+        this.HostPorts.TryGetValue(type, out Int32 hostPort)
+            ? builder.WithPortBinding(hostPort, containerPort)
+            : builder.WithPortBinding(containerPort, true);
 
-        Dictionary<String, String> environmentVariables = this.GetCommonEnvironmentVariables();
+    protected ContainerBuilder CreateContainerBuilder(
+        ContainerType type,
+        String containerName,
+        Dictionary<String, String> environmentVariables)
+    {
+        if (!DockerServiceCatalog.TryGet(type, out DockerServiceMetadata? service) || service is null)
+            throw new ArgumentOutOfRangeException(nameof(type), type, UnsupportedContainerTypeMessage);
 
-        Dictionary<String, String> additionalEnvironmentVariables = this.GetAdditionalVariables(ContainerType.CallbackHandler);
+        String imageName = this.GetRequiredImageDetails(type).imageName;
+        ContainerBuilder builder = new ContainerBuilder(imageName)
+            .WithName(containerName)
+            .WithEnvironment(environmentVariables);
 
-        foreach (KeyValuePair<String, String> additionalEnvironmentVariable in additionalEnvironmentVariables)
-        {
-            environmentVariables.Add(additionalEnvironmentVariable.Key, additionalEnvironmentVariable.Value);
-        }
+        return this.BindHostPort(builder, type, service.ContainerPort);
+    }
 
         this.ConfigureHttpsContainer(environmentVariables, DockerPorts.CallbackHandlerPort);
 
-        (String imageName, Boolean useLatest) imageDetails = this.GetRequiredImageDetails(ContainerType.CallbackHandler);
+        this.ConfigureHttpsContainer(environmentVariables, service.ContainerPort);
+        ContainerBuilder builder = this.CreateContainerBuilder(type, containerName, environmentVariables)
+            .MountHostFolder(this.HostTraceFolder);
+        return this.MountIntegrationTestCertificate(builder);
+    }
 
         ContainerBuilder callbackHandlerContainer = new ContainerBuilder(imageDetails.imageName)
             .WithName(this.CallbackHandlerContainerName)  // similar to WithName()
@@ -342,25 +460,28 @@ public abstract class BaseDockerHelper{
 
         callbackHandlerContainer = this.MountIntegrationTestCertificate(callbackHandlerContainer);
 
-        return callbackHandlerContainer;
+        environmentVariables = this.BuildEnvironmentVariables(ContainerType.CallbackHandler, environmentVariables);
+        return this.CreateApplicationContainerBuilder(
+            ContainerType.CallbackHandler, this.CallbackHandlerContainerName, environmentVariables);
     }
 
     public virtual void SetupContainerNames(){
         // Setup the container names
-        this.SqlServerContainerName= $"sqlserver{this.TestId:N}";
-        this.KurrentDbContainerName = $"kurrentdb{this.TestId:N}";
-        this.SecurityServiceContainerName = $"securityservice{this.TestId:N}";
-        this.TestHostContainerName = $"testhosts{this.TestId:N}";
-        this.CallbackHandlerContainerName = $"callbackhandler{this.TestId:N}";
-        this.FileProcessorContainerName = $"fileprocessor{this.TestId:N}";
-        this.MessagingServiceContainerName = $"messaging{this.TestId:N}";
-        this.TransactionProcessorContainerName = $"transaction{this.TestId:N}";
-        this.TransactionProcessorAclContainerName = $"transactionacl{this.TestId:N}";
-        this.ConfigHostContainerName = $"mobileconfighost{this.TestId:N}";
-        this.ConfigServiceContainerName = $"configservice{this.TestId:N}";
-        this.EstateManagementUiContainerName = $"estateadministrationui{this.TestId:N}";
-        this.EstateReportingContainerName = $"estatereporting{this.TestId:N}";
-        this.SubscriptionServiceContainerName= $"subscriptionservice{this.TestId:N}";
+        String Name(DockerServices service) => $"{DockerServiceCatalog.Get(service).NamePrefix}{this.TestId:N}";
+        this.SqlServerContainerName = Name(DockerServices.SqlServer);
+        this.KurrentDbContainerName = Name(DockerServices.KurrentDb);
+        this.SecurityServiceContainerName = Name(DockerServices.SecurityService);
+        this.TestHostContainerName = Name(DockerServices.TestHost);
+        this.CallbackHandlerContainerName = Name(DockerServices.CallbackHandler);
+        this.FileProcessorContainerName = Name(DockerServices.FileProcessor);
+        this.MessagingServiceContainerName = Name(DockerServices.MessagingService);
+        this.TransactionProcessorContainerName = Name(DockerServices.TransactionProcessor);
+        this.TransactionProcessorAclContainerName = Name(DockerServices.TransactionProcessorAcl);
+        this.ConfigHostContainerName = Name(DockerServices.ConfigurationHost);
+        this.ConfigServiceContainerName = Name(DockerServices.ConfigurationService);
+        this.EstateManagementUiContainerName = Name(DockerServices.EstateManagementUI);
+        this.EstateReportingContainerName = Name(DockerServices.EstateReporting);
+        this.SubscriptionServiceContainerName = Name(DockerServices.SubscriptionService);
     }
 
     protected Int32 EstateManagementUiPort;
@@ -386,20 +507,11 @@ public abstract class BaseDockerHelper{
             {"EVENTSTORE_PROJECTION_EXECUTION_TIMEOUT","5000"}
         };
 
-        (String imageName, Boolean useLatest) imageDetails = this.GetRequiredImageDetails(ContainerType.KurrentDb);
-
-        ContainerBuilder kurrentDbContainer = new(imageDetails.imageName);
-        
         if (!this.IsSecureKurrentDb){
             environmentVariables.Add("EVENTSTORE_INSECURE","true");
         }
         else{
             String certsPath = "/etc/kurrentdb/certs";
-
-            // Copy these to the container
-            String path = Path.Combine(Directory.GetCurrentDirectory(), "certs");
-
-            kurrentDbContainer = kurrentDbContainer.MountHostFolder(path, certsPath);
 
             // Certificates configuration
             environmentVariables.Add("EVENTSTORE_CertificateFile",$"{certsPath}/node1/node.crt");
@@ -427,7 +539,7 @@ public abstract class BaseDockerHelper{
         String ciEnvVar = Environment.GetEnvironmentVariable("CI");
         Boolean isCi = !String.IsNullOrEmpty(ciEnvVar) && String.Compare(ciEnvVar, Boolean.TrueString, StringComparison.InvariantCultureIgnoreCase) == 0;
 
-        Dictionary<String, String> environmentVariables = this.GetCommonEnvironmentVariables();
+        Dictionary<String, String> environmentVariables = new();
         environmentVariables.Add("ConnectionStrings:TransactionProcessorReadModel", this.SetConnectionString("TransactionProcessorReadModel", this.UseSecureSqlServerDatabase));
 
         String bulkFilesRoot = RuntimeInformation.IsOSPlatform(OSPlatform.Windows)
@@ -464,7 +576,7 @@ public abstract class BaseDockerHelper{
 
         String containerFolder = "/home/txnproc/bulkfiles";
         Directory.CreateDirectory(uploadFolder);
-        fileProcessorContainer.MountHostFolder(uploadFolder, containerFolder);
+        fileProcessorContainer = fileProcessorContainer.MountHostFolder(uploadFolder, containerFolder);
         return fileProcessorContainer;
     }
 
@@ -472,10 +584,8 @@ public abstract class BaseDockerHelper{
     {
         Trace("About to Start Estate Management UI Container");
 
-        Dictionary<String, String> environmentVariables = this.GetCommonEnvironmentVariables();
+        Dictionary<String, String> environmentVariables = new();
 
-        environmentVariables.Remove("AppSettings:ClientId");
-        environmentVariables.Remove("AppSettings:ClientSecret");
 
         environmentVariables.Add("AppSettings:Authority", $"https://{this.SecurityServiceContainerName}:0");  // The port is set to 0 to stop defaulting to 443
         environmentVariables.Add("AppSettings:SecurityServiceLocalPort", $"{DockerPorts.SecurityServicePort}");
@@ -589,7 +699,7 @@ public abstract class BaseDockerHelper{
     public virtual ContainerBuilder SetupMessagingServiceContainer(){
         this.Trace("About to Start Messaging Service Container");
 
-        Dictionary<String, String> environmentVariables = this.GetCommonEnvironmentVariables();
+        Dictionary<String, String> environmentVariables = new();
         environmentVariables.Add("AppSettings:EmailProxy","Integration");
         environmentVariables.Add("AppSettings:SMSProxy","Integration");
         environmentVariables.Add("AppSettings:InternalSubscriptionService","false");
@@ -650,12 +760,10 @@ public abstract class BaseDockerHelper{
         environmentVariables.Add("ConnectionStrings:ConfigurationDbContext", this.SetConnectionString($"Configuration-{this.TestId}", this.UseSecureSqlServerDatabase));
         environmentVariables.Add("ConnectionStrings:AuthenticationDbContext", this.SetConnectionString($"Authentication-{this.TestId}", this.UseSecureSqlServerDatabase));
 
-        Dictionary<String, String> additionalEnvironmentVariables = this.GetAdditionalVariables(ContainerType.SecurityService);
-        if (additionalEnvironmentVariables != null) {
-            foreach (KeyValuePair<String, String> additionalEnvironmentVariable in additionalEnvironmentVariables) {
-                environmentVariables.Add(additionalEnvironmentVariable.Key, additionalEnvironmentVariable.Value);
-            }
-        }
+        environmentVariables = this.BuildEnvironmentVariables(ContainerType.SecurityService, environmentVariables);
+        return this.CreateApplicationContainerBuilder(
+            ContainerType.SecurityService, this.SecurityServiceContainerName, environmentVariables);
+    }
 
         this.ConfigureHttpsContainer(environmentVariables, DockerPorts.SecurityServicePort);
 
@@ -676,65 +784,53 @@ public abstract class BaseDockerHelper{
             securityServiceContainer = securityServiceContainer.WithPortBinding(DockerPorts.SecurityServicePort, hostPort.Value);
         }
 
-        return securityServiceContainer;
-    }
-
-
     public virtual ContainerBuilder ConfigureSqlContainer()
     {
         this.Trace("About to start SQL Server Container");
-        (String imageName, Boolean useLatest) imageDetails = this.GetRequiredImageDetails(ContainerType.SqlServer);
-
-        ContainerBuilder containerService = new ContainerBuilder(imageDetails.imageName)
-            .WithName(this.SqlServerContainerName)  // similar to WithName()
-            .WithEnvironment("ACCEPT_EULA", "Y")
-            .WithEnvironment("SA_PASSWORD", this.SqlCredentials.password)
-            .WithPortBinding(1433, true);
-
-        return containerService;
+        Dictionary<String, String> environmentVariables = new()
+        {
+            ["ACCEPT_EULA"] = "Y",
+            ["SA_PASSWORD"] = this.SqlCredentials.password
+        };
+        return this.CreateContainerBuilder(ContainerType.SqlServer, this.SqlServerContainerName, environmentVariables);
     }
 
     public virtual ContainerBuilder SetupTestHostContainer(){
         this.Trace("About to Start Test Hosts Container");
 
-        Dictionary<String, String> environmentVariables = this.GetCommonEnvironmentVariables();
+        Dictionary<String, String> environmentVariables = new();
         environmentVariables.Add("ConnectionStrings:TestBankReadModel", this.SetConnectionString("TestBankReadModel", this.UseSecureSqlServerDatabase));
         environmentVariables.Add("ConnectionStrings:PataPawaReadModel", this.SetConnectionString("PataPawaReadModel", this.UseSecureSqlServerDatabase));
+        environmentVariables.Add("ConnectionStrings:AgencyBankingReadModel", this.SetConnectionString("AgencyBankingReadModel", this.UseSecureSqlServerDatabase));
         environmentVariables.Add("ASPNETCORE_ENVIRONMENT","IntegrationTest");
 
-        Dictionary<String, String> additionalEnvironmentVariables = this.GetAdditionalVariables(ContainerType.TestHost);
-
-        foreach (KeyValuePair<String, String> additionalEnvironmentVariable in additionalEnvironmentVariables) {
-            environmentVariables.Add(additionalEnvironmentVariable.Key, additionalEnvironmentVariable.Value);
+        environmentVariables = this.BuildEnvironmentVariables(ContainerType.TestHost, environmentVariables);
+        if (!this.UseHttpsForTestHost)
+        {
+            // HTTP is explicitly selected for integration test hosts.
+#pragma warning disable S5332
+            environmentVariables["urls"] = $"http://*:{DockerPorts.TestHostPort}";
+#pragma warning restore S5332
+            return this.CreateContainerBuilder(ContainerType.TestHost, this.TestHostContainerName, environmentVariables)
+                .MountHostFolder(this.HostTraceFolder);
         }
-
-        this.ConfigureHttpsContainer(environmentVariables, DockerPorts.TestHostPort);
-
-        (String imageName, Boolean useLatest) imageDetails = this.GetRequiredImageDetails(ContainerType.TestHost);
-        
-        ContainerBuilder testHostContainer = new ContainerBuilder(imageDetails.imageName)
-            .WithName(this.TestHostContainerName)  // similar to WithName()
-            .WithEnvironment(environmentVariables)
-            .MountHostFolder(this.HostTraceFolder)
-            .WithPortBinding(DockerPorts.TestHostPort, true);
-
-        testHostContainer = this.MountIntegrationTestCertificate(testHostContainer);
-        
-        return testHostContainer;
+        return this.CreateApplicationContainerBuilder(
+            ContainerType.TestHost, this.TestHostContainerName, environmentVariables);
     }
+
+    /// <summary>Set to false for scenarios using the HTTP TestHosts endpoint.</summary>
+    protected virtual Boolean UseHttpsForTestHost => true;
 
     public virtual ContainerBuilder SetupEstateReportingContainer()
     {
         this.Trace("About to Start Estate Reporting Container");
 
-        Dictionary<String, String> environmentVariables = this.GetCommonEnvironmentVariables();
+        Dictionary<String, String> environmentVariables = new();
 
-        Dictionary<String, String> additionalEnvironmentVariables = this.GetAdditionalVariables(ContainerType.EstateReporting);
-
-        foreach (KeyValuePair<String, String> additionalEnvironmentVariable in additionalEnvironmentVariables)
-        {
-            environmentVariables.Add(additionalEnvironmentVariable.Key, additionalEnvironmentVariable.Value);
-        }
+        environmentVariables = this.BuildEnvironmentVariables(ContainerType.EstateReporting, environmentVariables);
+        return this.CreateApplicationContainerBuilder(
+            ContainerType.EstateReporting, this.EstateReportingContainerName, environmentVariables);
+    }
 
         this.ConfigureHttpsContainer(environmentVariables, DockerPorts.EstateReportingPort);
 
@@ -762,13 +858,12 @@ public abstract class BaseDockerHelper{
     public virtual ContainerBuilder SetupTransactionProcessorAclContainer(){
         this.Trace("About to Start Transaction Processor ACL Container");
 
-        Dictionary<String, String> environmentVariables = this.GetCommonEnvironmentVariables();
+        Dictionary<String, String> environmentVariables = new();
 
-        Dictionary<String, String> additionalEnvironmentVariables = this.GetAdditionalVariables(ContainerType.TransactionProcessorAcl);
-
-        foreach (KeyValuePair<String, String> additionalEnvironmentVariable in additionalEnvironmentVariables) {
-            environmentVariables.Add(additionalEnvironmentVariable.Key, additionalEnvironmentVariable.Value);
-        }
+        environmentVariables = this.BuildEnvironmentVariables(ContainerType.TransactionProcessorAcl, environmentVariables);
+        return this.CreateApplicationContainerBuilder(
+            ContainerType.TransactionProcessorAcl, this.TransactionProcessorAclContainerName, environmentVariables);
+    }
 
         this.ConfigureHttpsContainer(environmentVariables, DockerPorts.TransactionProcessorAclPort);
 
@@ -788,19 +883,19 @@ public abstract class BaseDockerHelper{
     public virtual ContainerBuilder SetupTransactionProcessorContainer(){
         this.Trace("About to Start Transaction Processor Container");
 
-        Dictionary<String, String> environmentVariables = this.GetCommonEnvironmentVariables();
+        Dictionary<String, String> environmentVariables = new();
         environmentVariables.Add("AppSettings:SubscriptionFilter","TransactionProcessor");
-        environmentVariables.Add("OperatorConfiguration:Safaricom:Url", $"https://{this.TestHostContainerName}:{DockerPorts.TestHostPort}/api/safaricom");
-        environmentVariables.Add($"OperatorConfiguration:PataPawaPostPay:Url", $"https://{this.TestHostContainerName}:{DockerPorts.TestHostPort}/PataPawaPostPayService/basichttp");
-        environmentVariables.Add($"OperatorConfiguration:PataPawaPrePay:Url", $"https://{this.TestHostContainerName}:{DockerPorts.TestHostPort}/api/patapawaprepay");
-        environmentVariables.Add($"OperatorConfiguration:AgencyBanking:Url", $"https://{this.TestHostContainerName}:{DockerPorts.TestHostPort}/api/agencybanking");
+        String testHostScheme = this.UseHttpsForTestHost ? Uri.UriSchemeHttps : Uri.UriSchemeHttp;
+        environmentVariables.Add("OperatorConfiguration:Safaricom:Url", $"{testHostScheme}://{this.TestHostContainerName}:{DockerPorts.TestHostPort}/api/safaricom");
+        environmentVariables.Add($"OperatorConfiguration:PataPawaPostPay:Url", $"{testHostScheme}://{this.TestHostContainerName}:{DockerPorts.TestHostPort}/PataPawaPostPayService/basichttp");
+        environmentVariables.Add($"OperatorConfiguration:PataPawaPrePay:Url", $"{testHostScheme}://{this.TestHostContainerName}:{DockerPorts.TestHostPort}/api/patapawaprepay");
+        environmentVariables.Add($"OperatorConfiguration:AgencyBanking:Url", $"{testHostScheme}://{this.TestHostContainerName}:{DockerPorts.TestHostPort}/api/agencybanking");
         environmentVariables.Add("ConnectionStrings:TransactionProcessorReadModel", this.SetConnectionString("TransactionProcessorReadModel", this.UseSecureSqlServerDatabase));
 
-        Dictionary<String, String> additionalEnvironmentVariables = this.GetAdditionalVariables(ContainerType.TransactionProcessor);
-
-        foreach (KeyValuePair<String, String> additionalEnvironmentVariable in additionalEnvironmentVariables) {
-            environmentVariables.Add(additionalEnvironmentVariable.Key, additionalEnvironmentVariable.Value);
-        }
+        environmentVariables = this.BuildEnvironmentVariables(ContainerType.TransactionProcessor, environmentVariables);
+        return this.CreateApplicationContainerBuilder(
+            ContainerType.TransactionProcessor, this.TransactionProcessorContainerName, environmentVariables);
+    }
 
         this.ConfigureHttpsContainer(environmentVariables, DockerPorts.TransactionProcessorPort);
 
@@ -823,42 +918,31 @@ public abstract class BaseDockerHelper{
 
     public abstract Task StopContainersForScenarioRun(DockerServices sharedDockerServices);
 
-    protected void CheckSqlConnection(IContainer databaseServerContainer){
-        // Try opening a connection
-        this.Trace("About to SQL Server Container is running");
-        if (String.IsNullOrEmpty(this.sqlTestConnString)) {
-            UInt16 sqlServerEndpoint = databaseServerContainer.GetMappedPublicPort("1433");
+    private String GetSqlTestConnectionString(IContainer container)
+    {
+        UInt16 port = container.GetMappedPublicPort(DockerPorts.SqlServerDockerPort);
+        SqlConnectionStringBuilder connectionString = new()
+        {
+            DataSource = $"127.0.0.1,{port}",
+            InitialCatalog = "master",
+            UserID = this.SqlCredentials.usename,
+            Password = this.SqlCredentials.password,
+            Encrypt = false
+        };
+        return connectionString.ConnectionString;
+    }
 
-            String server = "127.0.0.1";
-            String database = "master";
-            String user = this.SqlCredentials.usename;
-            String password = this.SqlCredentials.password;
-            String port = sqlServerEndpoint.ToString();
+    [Obsolete("Use the CheckSqlConnection overload with a cancellation token instead.")]
+    protected void CheckSqlConnection(IContainer databaseServerContainer) =>
+        this.CheckSqlConnection(databaseServerContainer, CancellationToken.None).GetAwaiter().GetResult();
 
-            this.sqlTestConnString = $"server={server},{port};user id={user}; password={password}; database={database};Encrypt=False";
-            this.Trace($"Connection String {RedactConnectionString(this.sqlTestConnString)}");
-        }
-
-        SqlConnection connection = new(this.sqlTestConnString);
-        try{
-            connection.Open();
-
-            SqlCommand command = connection.CreateCommand();
-            command.CommandText = "SELECT 1;";
-            command.Prepare();
-            command.ExecuteNonQuery();
-
-            this.Trace("Connection Opened");
-
-            connection.Close();
-            this.Trace("SQL Server Container Running");
-        }
-        catch(SqlException){
-            if (connection.State == ConnectionState.Open){
-                connection.Close();
-            }
-            throw;
-        }
+    protected async Task CheckSqlConnection(IContainer container, CancellationToken cancellationToken)
+    {
+        await using SqlConnection connection = new(this.GetSqlTestConnectionString(container));
+        await connection.OpenAsync(cancellationToken).ConfigureAwait(false);
+        await using SqlCommand command = connection.CreateCommand();
+        command.CommandText = "SELECT 1;";
+        await command.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false);
     }
 
     protected virtual KurrentDBClientSettings ConfigureKurrentDbSettings(String username = "admin", String password="changeit"){
@@ -937,22 +1021,21 @@ public abstract class BaseDockerHelper{
     protected async Task DoSqlServerHealthCheck(
         IContainer containerService,
         CancellationToken cancellationToken){
-        // Try opening a connection
         const int maxRetries = 10;
-        bool connected = false;
+        SqlException? lastException = null;
 
         for (int attempt = 1; attempt <= maxRetries; attempt++)
         {
+            cancellationToken.ThrowIfCancellationRequested();
             try
             {
                 this.Trace($"Connection attempt {attempt}");
-
-                CheckSqlConnection(containerService);
-                connected = true;
-                break;
+                await this.CheckSqlConnection(containerService, cancellationToken).ConfigureAwait(false);
+                return;
             }
             catch (SqlException ex)
             {
+                lastException = ex;
                 this.Logger.LogError(ex);
 
                 if (attempt < maxRetries)
@@ -962,45 +1045,33 @@ public abstract class BaseDockerHelper{
             }
         }
 
-        if (!connected)
-        {
-            throw new ApplicationException(
-                $"Database container not started after {maxRetries} attempts");
-        }
+        throw new ApplicationException(
+            $"SQL Server did not accept a connection after {maxRetries} attempts.", lastException);
     }
     protected async Task DoEventStoreHealthCheck(CancellationToken cancellationToken){
-        String scheme = this.IsSecureKurrentDb switch
+        String scheme = this.IsSecureKurrentDb ? Uri.UriSchemeHttps : Uri.UriSchemeHttp;
+        foreach (String endpoint in new[] { "ping", "info" })
         {
-            true => "https",
-            _ => "http"
-        };
-        this.Trace("About to do event store ping");
-        await Retry.For(async cancellationToken =>
-        {
-            cancellationToken.ThrowIfCancellationRequested();
-            String url = $"{scheme}://127.0.0.1:{this.KurrentDbHttpPort}/ping";
-
-            using HttpResponseMessage pingResponse = await KurrentDbHealthCheckClient.GetAsync(url, cancellationToken).ConfigureAwait(false);
-            pingResponse.StatusCode.ShouldBe(HttpStatusCode.OK);
-        },
-                        cancellationToken,
-                        TimeSpan.FromSeconds(300),
-                        TimeSpan.FromSeconds(30)).ConfigureAwait(false);
-
-        this.Trace("About to do event store info");
-
-        await Retry.For(async cancellationToken =>
-        {
-            cancellationToken.ThrowIfCancellationRequested();
-            String url = $"{scheme}://127.0.0.1:{this.KurrentDbHttpPort}/info";
-
-            using HttpResponseMessage infoResponse = await KurrentDbHealthCheckClient.GetAsync(url, cancellationToken).ConfigureAwait(false);
-
-            infoResponse.StatusCode.ShouldBe(HttpStatusCode.OK);
-            String infoData = await infoResponse.Content.ReadAsStringAsync(cancellationToken).ConfigureAwait(false);
-
-            this.Trace(infoData);
-        }, cancellationToken);
+            String url = $"{scheme}://127.0.0.1:{this.KurrentDbHttpPort}/{endpoint}";
+            try
+            {
+                await Retry.For(async token =>
+                {
+                    token.ThrowIfCancellationRequested();
+                    using HttpResponseMessage response = await KurrentDbHealthCheckClient.GetAsync(url, token).ConfigureAwait(false);
+                    if (response.StatusCode != HttpStatusCode.OK)
+                        throw new HttpRequestException($"KurrentDB returned {(Int32)response.StatusCode} from [{url}].");
+                    if (endpoint == "info")
+                        this.Trace(await response.Content.ReadAsStringAsync(token).ConfigureAwait(false));
+                }, cancellationToken,
+                    endpoint == "ping" ? TimeSpan.FromSeconds(300) : null,
+                    endpoint == "ping" ? TimeSpan.FromSeconds(30) : null).ConfigureAwait(false);
+            }
+            catch (Exception exception) when (!cancellationToken.IsCancellationRequested)
+            {
+                throw new InvalidOperationException($"KurrentDB readiness check failed at [{url}].", exception);
+            }
+        }
     }
 
     private static HttpClient CreateKurrentDbHealthCheckClient()
@@ -1019,27 +1090,25 @@ public abstract class BaseDockerHelper{
 
     protected async Task DoHealthCheck(
         ContainerType containerType,
-        CancellationToken cancellationToken) {
-        (String, Int32) containerDetails = containerType switch {
-            ContainerType.CallbackHandler => ("https", this.CallbackHandlerPort),
-            ContainerType.FileProcessor => ("https", this.FileProcessorPort),
-            ContainerType.MessagingService => ("https", this.MessagingServicePort),
-            ContainerType.TestHost => ("https", this.TestHostServicePort),
-            ContainerType.TransactionProcessor => ("https", this.TransactionProcessorPort),
-            ContainerType.SecurityService => ("https", this.SecurityServicePort),
-            ContainerType.TransactionProcessorAcl => ("https", this.TransactionProcessorAclPort),
-            ContainerType.ConfigurationHost => ("https", this.ConfigHostPort),
-            ContainerType.ConfigurationService => ("https", this.ConfigServicePort),
-            ContainerType.EstateManagementUI => ("https", this.EstateManagementUiPort),
-            ContainerType.EstateReporting => ("https", this.EstateReportingPort),
-            //ContainerType.SubscriptionService => ("https", this.SubscriptionServicePort),
-            _ => (null, 0)
-        };
+        CancellationToken cancellationToken) =>
+        await this.DoHttpHealthCheck(containerType, Uri.UriSchemeHttps, cancellationToken).ConfigureAwait(false);
 
-        if (containerDetails.Item1 == null)
+    protected async Task DoHttpHealthCheck(
+        ContainerType containerType,
+        String scheme,
+        CancellationToken cancellationToken)
+    {
+        if (!DockerServiceCatalog.TryGet(containerType, out _))
+        {
             return;
+        }
 
-        String healthCheckUri = $"{containerDetails.Item1}://127.0.0.1:{containerDetails.Item2}/healthui";
+        if (scheme != Uri.UriSchemeHttp && scheme != Uri.UriSchemeHttps)
+            throw new ArgumentException("Health check scheme must be http or https.", nameof(scheme));
+
+        Int32 hostPort = this.GetHostPort(containerType) ?? 0;
+
+        String healthCheckUri = $"{scheme}://127.0.0.1:{hostPort}/healthui";
 
         await Retry.For(async cancellationToken => {
             cancellationToken.ThrowIfCancellationRequested();
@@ -1049,9 +1118,9 @@ public abstract class BaseDockerHelper{
             try
             {
                 healthCheckResult = await this.HealthCheckClient.PerformHealthCheck(
-                    containerDetails.Item1,
+                    scheme,
                     "127.0.0.1",
-                    containerDetails.Item2,
+                    hostPort,
                     cancellationToken);
             }
             catch (HttpRequestException exception)
@@ -1085,6 +1154,8 @@ public abstract class BaseDockerHelper{
         }
     }
     
+    protected virtual Int32? KurrentDbConnectionDeadlineMilliseconds => null;
+
     protected virtual String GenerateKurrentDbConnectionString(String userName = "admin", String password = "changeit"){
         String eventStoreAddress = $"esdb://{userName}:{password}@{this.KurrentDbContainerName}:{DockerPorts.KurrentDbHttpPort}?tls=false";
 
@@ -1316,16 +1387,60 @@ public abstract class BaseDockerHelper{
     protected static Boolean RequiresConfigurationServiceAddress(DockerServices service) =>
         service != DockerServices.KurrentDb && service != DockerServices.SqlServer;
 
+    protected virtual DockerReadiness GetReadinessPolicy(DockerServices service) =>
+        service == DockerServices.TestHost && !this.UseHttpsForTestHost
+            ? DockerReadiness.HttpHealth
+            : DockerServiceCatalog.Get(service).Readiness;
+
+    internal DockerReadiness ResolveReadinessPolicy(DockerServices service, Boolean skipHealthChecks)
+    {
+        _ = DockerServiceCatalog.Get(service);
+        if (skipHealthChecks)
+            return DockerReadiness.None;
+
+        DockerReadiness policy = this.GetReadinessPolicy(service);
+        if (!Enum.IsDefined(policy))
+            throw new InvalidOperationException($"Unknown readiness policy [{policy}] for [{service}].");
+        return policy;
+    }
+
+    protected Task<IContainer> StartContainer2(
+        Func<ContainerBuilder> buildContainerFunc,
+        List<INetwork> networkServices,
+        DockerServices dockerService,
+        CancellationToken cancellationToken) =>
+        this.StartContainer2(buildContainerFunc, networkServices, dockerService, cancellationToken, this.SkipHealthChecks);
+
+    /// <summary>
+    /// Override for services whose reused containers are managed by an external owner.
+    /// Borrowed containers remain tracked until released with ReleaseBorrowedContainer.
+    /// </summary>
+    protected virtual DockerResourceOwnership GetContainerOwnership(DockerServices service) => DockerResourceOwnership.Owned;
+
     protected async Task<IContainer> StartContainer2(
         Func<ContainerBuilder> buildContainerFunc,
         List<INetwork> networkServices,
         DockerServices dockerService,
-        CancellationToken cancellationToken){
+        CancellationToken cancellationToken,
+        Boolean skipHealthChecks) => await this.StartContainer2(
+            buildContainerFunc, networkServices, dockerService, cancellationToken, skipHealthChecks,
+            this.GetContainerOwnership(dockerService)).ConfigureAwait(false);
+
+    /// <summary>Use Borrowed for reused containers managed by an external owner.</summary>
+    protected async Task<IContainer> StartContainer2(
+        Func<ContainerBuilder> buildContainerFunc,
+        List<INetwork> networkServices,
+        DockerServices dockerService,
+        CancellationToken cancellationToken,
+        Boolean skipHealthChecks,
+        DockerResourceOwnership ownership){
         if ((this.RequiredDockerServices & dockerService) != dockerService)
         {
             return default;
         }
 
+        DockerServiceMetadata service = DockerServiceCatalog.Get(dockerService);
+        DockerReadiness readiness = this.ResolveReadinessPolicy(dockerService, skipHealthChecks);
         IContainer builtContainer = default;
         Boolean containerStarted = false;
 
@@ -1347,67 +1462,67 @@ public abstract class BaseDockerHelper{
                 }
 
                 builtContainer = containerBuilder.Build();
+                this.RegisterContainer(dockerService, builtContainer, ownership);
                 try
                 {
                     await builtContainer.StartAsync(cancellationToken);
                     containerStarted = true;
-
-                    lock (this.ContainerStateLock)
-                    {
-                        this.Containers.Add((dockerService, builtContainer));
-                    }
                 }
-                catch
+                catch (Exception startupException)
                 {
                     await this.CaptureContainerLogs(builtContainer, cancellationToken);
-                    await builtContainer.DisposeAsync();
+                    if (ownership == DockerResourceOwnership.Owned)
+                    {
+                        this.MarkContainerForDisposal(builtContainer);
+                        try
+                        {
+                            await this.CleanUpContainer(builtContainer).ConfigureAwait(false);
+                            lock (this.ContainerStateLock)
+                                this.Containers.RemoveAll(entry => ReferenceEquals(entry.Item2, builtContainer));
+                        }
+                        catch (Exception cleanupException)
+                        {
+                            throw new AggregateException("Container startup and cleanup failed.", startupException, cleanupException);
+                        }
+                    }
                     throw;
                 }
-            }, cancellationToken);
+            }, cancellationToken, exception => exception is not AggregateException && ownership == DockerResourceOwnership.Owned);
 
             this.Trace($"{dockerService} Container Started");
             
             //  Do a health check here
-            ContainerType type = dockerService switch{
-                DockerServices.CallbackHandler => ContainerType.CallbackHandler,
-                DockerServices.MessagingService => ContainerType.MessagingService,
-                DockerServices.SecurityService => ContainerType.SecurityService,
-                DockerServices.FileProcessor => ContainerType.FileProcessor,
-                DockerServices.TestHost => ContainerType.TestHost,
-                DockerServices.TransactionProcessor => ContainerType.TransactionProcessor,
-                DockerServices.TransactionProcessorAcl => ContainerType.TransactionProcessorAcl,
-                DockerServices.KurrentDb => ContainerType.KurrentDb,
-                DockerServices.SqlServer => ContainerType.SqlServer,
-                DockerServices.ConfigurationHost => ContainerType.ConfigurationHost,
-                DockerServices.ConfigurationService => ContainerType.ConfigurationService,
-                DockerServices.EstateManagementUI => ContainerType.EstateManagementUI,
-                DockerServices.EstateReporting => ContainerType.EstateReporting,
-                DockerServices.SubscriptionService => ContainerType.SubscriptionService,
-                _ => ContainerType.NotSet
-            };
+            ContainerType type = service.ContainerType;
 
             lock (this.ContainerStateLock)
             {
                 this.SetHostPortForService(type, builtContainer);
             }
 
-            if (this.SkipHealthChecks) {
+            if (readiness == DockerReadiness.None) {
                 this.Trace($"Container [{buildContainerFunc.Method.Name}] health check skipped");
             }
                 
             else {
              
-                switch (type)
+                switch (readiness)
                 {
-                    case ContainerType.KurrentDb:
+                    case DockerReadiness.KurrentDb:
                          await DoEventStoreHealthCheck(cancellationToken);
                         break;
-                    case ContainerType.SqlServer:
+                    case DockerReadiness.Sql:
                          await DoSqlServerHealthCheck(builtContainer, cancellationToken);
                         break;
-                    default:
+                    case DockerReadiness.HttpsHealth:
                          await this.DoHealthCheck(type, cancellationToken);
                         break;
+                    case DockerReadiness.HttpHealth:
+                        await this.DoHttpHealthCheck(type, Uri.UriSchemeHttp, cancellationToken);
+                        break;
+                    case DockerReadiness.None:
+                        break;
+                    default:
+                        throw new ArgumentOutOfRangeException(nameof(readiness), readiness, "Unknown readiness policy.");
                 }
             }
 
@@ -1454,11 +1569,16 @@ public abstract class BaseDockerHelper{
         }
     }
 
-    private void SetHostPortForService(ContainerType type, IContainer startedContainer){
-        UInt16 GetPort(Int32 dockerPort) =>
-            startedContainer.GetMappedPublicPort(dockerPort);
+    private void SetHostPortForService(ContainerType type, IContainer startedContainer)
+    {
+        if (!DockerServiceCatalog.TryGet(type, out DockerServiceMetadata? service) || service is null)
+        {
+            throw new ArgumentOutOfRangeException(nameof(type), type, UnsupportedContainerTypeMessage);
+        }
 
-        switch (type) {
+        Int32 port = startedContainer.GetMappedPublicPort(service.ContainerPort);
+        switch (type)
+        {
             case ContainerType.KurrentDb:
                 Int32 port = GetPort(DockerPorts.KurrentDbHttpPort);
                 KurrentDbHttpPort = port;
@@ -1505,7 +1625,20 @@ public abstract class BaseDockerHelper{
             case ContainerType.SubscriptionService:
                 SubscriptionServicePort = GetPort(DockerPorts.SubscriptionServicePort);
                 break;
-
+            case ContainerType.MessagingService: this.MessagingServicePort = port; break;
+            case ContainerType.SecurityService: this.SecurityServicePort = port; break;
+            case ContainerType.CallbackHandler: this.CallbackHandlerPort = port; break;
+            case ContainerType.TestHost: this.TestHostServicePort = port; break;
+            case ContainerType.TransactionProcessor: this.TransactionProcessorPort = port; break;
+            case ContainerType.FileProcessor: this.FileProcessorPort = port; break;
+            case ContainerType.TransactionProcessorAcl: this.TransactionProcessorAclPort = port; break;
+            case ContainerType.ConfigurationHost: this.ConfigHostPort = port; break;
+            case ContainerType.ConfigurationService: this.ConfigServicePort = port; break;
+            case ContainerType.EstateManagementUI: this.EstateManagementUiPort = port; break;
+            case ContainerType.SqlServer: this.SqlServerPort = port; break;
+            case ContainerType.EstateReporting: this.EstateReportingPort = port; break;
+            case ContainerType.SubscriptionService: this.SubscriptionServicePort = port; break;
+            default: throw new ArgumentOutOfRangeException(nameof(type), type, UnsupportedContainerTypeMessage);
         }
     }
     
