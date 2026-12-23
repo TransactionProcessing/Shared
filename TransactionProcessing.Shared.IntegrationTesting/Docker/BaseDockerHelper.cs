@@ -135,10 +135,6 @@ public abstract class BaseDockerHelper {
     protected virtual KurrentDBClientSettings ConfigureKurrentDbSettings(String username = "admin", String password = "changeit") {
         String connectionString = $"esdb://{username}:{password}@127.0.0.1:{this.HostPorts[ContainerType.KurrentDb]}";
 
-        //connectionString = this.IsSecureKurrentDb switch {
-        //                       true => $"{connectionString}?tls=true&tlsVerifyCert=false",
-        //                       _ => $"{connectionString}?tls=false&tlsVerifyCert=false"
-        //                   };
         connectionString = $"{connectionString}?tls=false&tlsVerifyCert=false";
 
         return KurrentDBClientSettings.Create(connectionString);
@@ -453,7 +449,6 @@ public abstract class BaseDockerHelper {
             ContainerType.ConfigurationService => ("https", this.HostPorts[containerType]),
             ContainerType.EstateManagementUI => ("https", this.HostPorts[containerType]),
             ContainerType.EstateReporting => ("https", this.HostPorts[containerType]),
-            //ContainerType.SubscriptionService => ("https", this.HostPorts[containerType]),
             _ => (null, 0)
         };
 
@@ -461,8 +456,6 @@ public abstract class BaseDockerHelper {
             return;
 
         String healthCheckUri = $"{containerDetails.Item1}://127.0.0.1:{containerDetails.Item2}/healthui";
-        //if (containerType == ContainerType.SubscriptionService)
-        //    healthCheckUri = $"{containerDetails.Item1}://127.0.0.1:{containerDetails.Item2}/health";
 
         await Retry.For(async cancellationToken => {
             cancellationToken.ThrowIfCancellationRequested();
@@ -538,7 +531,8 @@ public abstract class BaseDockerHelper {
             connString,
             @"(password\s*=\s*)([^;]*)(;?)",
             "$1[REDACTED]$3",
-            System.Text.RegularExpressions.RegexOptions.IgnoreCase
+            System.Text.RegularExpressions.RegexOptions.IgnoreCase,
+            TimeSpan.FromSeconds(1)
         );
     }
 
@@ -608,10 +602,6 @@ public abstract class BaseDockerHelper {
     }
 
     protected async Task DoKurrentDbHealthCheck(CancellationToken cancellationToken) {
-        //String scheme = this.IsSecureKurrentDb switch {
-        //                    true => "https",
-        //                    _ => "http"
-        //                };
         String scheme = "http";
         this.Trace("About to do kurrent db ping");
 
@@ -716,21 +706,8 @@ public abstract class BaseDockerHelper {
             result.Add("HealthMonitoring:Service:Name", healthData.name);
         }
 
-        // TODO: Refactor ths out of here
         if (containerType == ContainerType.ConfigurationService) {
-            result.Add("ConnectionStrings:ConfigurationService", this.SetConnectionString($"ConfigurationService-{this.TestId}"));
-            result.Add("Bootstrap:AdminUsername", Environment.GetEnvironmentVariable("CONFIG_ADMIN_USERNAME") ?? "integration-admin");
-            result.Add("Bootstrap:AdminPassword", Environment.GetEnvironmentVariable("CONFIG_ADMIN_PASSWORD") ?? "integration-test-password");
-            result.Add("ConfigurationTransform:FileProcessorContainerName", this.ContainerNames[ContainerType.FileProcessor]);
-            result.Add("ConfigurationTransform:SecurityServiceContainerName", this.ContainerNames[ContainerType.SecurityService]);
-            result.Add("ConfigurationTransform:MessagingServiceContainerName", this.ContainerNames[ContainerType.MessagingService]);
-            result.Add("ConfigurationTransform:TransactionProcessorContainerName", this.ContainerNames[ContainerType.TransactionProcessor]);
-            result.Add("ConfigurationTransform:EstateReportingContainerName", this.ContainerNames[ContainerType.EstateReporting]);
-            result.Add("ConfigurationTransform:SqlServerContainerName", this.ContainerNames[ContainerType.SqlServer]);
-            result.Add("ConfigurationTransform:KurrentDbContainerName", this.ContainerNames[ContainerType.KurrentDb]);
-            result.Add("ConfigurationTransform:TestHostContainerName", this.ContainerNames[ContainerType.TestHost]);
-            result.Add("ConfigurationTransform:SqlUsername", this.SqlCredentials.usename);
-            result.Add("ConfigurationTransform:SqlPassword", this.SqlCredentials.password);
+            this.AddConfigurationServiceVariables(result);
         }
 
         if (containerType == ContainerType.SubscriptionService) {
@@ -817,6 +794,22 @@ public abstract class BaseDockerHelper {
         }
 
         return result;
+    }
+
+    private void AddConfigurationServiceVariables(Dictionary<String, String> result) {
+        result.Add("ConnectionStrings:ConfigurationService", this.SetConnectionString($"ConfigurationService-{this.TestId}"));
+        result.Add("Bootstrap:AdminUsername", Environment.GetEnvironmentVariable("CONFIG_ADMIN_USERNAME") ?? "integration-admin");
+        result.Add("Bootstrap:AdminPassword", Environment.GetEnvironmentVariable("CONFIG_ADMIN_PASSWORD") ?? "integration-test-password");
+        result.Add("ConfigurationTransform:FileProcessorContainerName", this.ContainerNames[ContainerType.FileProcessor]);
+        result.Add("ConfigurationTransform:SecurityServiceContainerName", this.ContainerNames[ContainerType.SecurityService]);
+        result.Add("ConfigurationTransform:MessagingServiceContainerName", this.ContainerNames[ContainerType.MessagingService]);
+        result.Add("ConfigurationTransform:TransactionProcessorContainerName", this.ContainerNames[ContainerType.TransactionProcessor]);
+        result.Add("ConfigurationTransform:EstateReportingContainerName", this.ContainerNames[ContainerType.EstateReporting]);
+        result.Add("ConfigurationTransform:SqlServerContainerName", this.ContainerNames[ContainerType.SqlServer]);
+        result.Add("ConfigurationTransform:KurrentDbContainerName", this.ContainerNames[ContainerType.KurrentDb]);
+        result.Add("ConfigurationTransform:TestHostContainerName", this.ContainerNames[ContainerType.TestHost]);
+        result.Add("ConfigurationTransform:SqlUsername", this.SqlCredentials.usename);
+        result.Add("ConfigurationTransform:SqlPassword", this.SqlCredentials.password);
     }
 }
 
@@ -1003,23 +996,7 @@ public abstract class NewDockerHelper : BaseDockerHelper {
 
         ContainerBuilder kurrentDbContainer = new(imageDetails.imageName);
 
-        //if (!this.IsSecureKurrentDb) {
-            environmentVariables.Add("EVENTSTORE_INSECURE", "true");
-        //}
-        //else {
-        //    String certsPath = "/etc/kurrentdb/certs";
-
-        //    // Copy these to the container
-        //    String path = Path.Combine(Directory.GetCurrentDirectory(), "certs");
-
-        //    kurrentDbContainer = kurrentDbContainer.MountHostFolder(path, certsPath);
-
-        //    // Certificates configuration
-        //    environmentVariables.Add("EVENTSTORE_CertificateFile", $"{certsPath}/node1/node.crt");
-        //    environmentVariables.Add("EVENTSTORE_CertificatePrivateKeyFile", $"{certsPath}/node1/node.key");
-        //    environmentVariables.Add("EVENTSTORE_TrustedRootCertificatesPath", $"{certsPath}/ca");
-        //    environmentVariables.Add("EVENTSTORE_INSECURE", "false");
-        //}
+        environmentVariables.Add("EVENTSTORE_INSECURE", "true");
 
         String logfilePath = "/var/log/kurrentdb";
         kurrentDbContainer = kurrentDbContainer.MountHostFolder(this.HostTraceFolder, logfilePath);
