@@ -36,7 +36,10 @@ public abstract class BaseDockerHelper {
     protected Dictionary<ContainerType, (String imageName, Boolean useLatest)> ImageDetails;
     protected List<INetwork> TestNetworks;
     protected readonly IHealthCheckClient HealthCheckClient;
-    protected Dictionary<ContainerType, Int32> HostPorts = new();
+    protected System.Collections.Concurrent.ConcurrentDictionary<ContainerType, Int32> HostPorts = new();
+    private readonly Object ContainerStateLock = new();
+    protected readonly HashSet<IContainer> StoppedContainers = [];
+    protected readonly HashSet<INetwork> DeletedNetworks = [];
     public Guid TestId;
     public ProjectionManager ProjectionManager;
     public ISubscriptionServiceClient SubscriptionServiceClient;
@@ -69,6 +72,9 @@ public abstract class BaseDockerHelper {
         String subscriptionId = $"{indexName}_{endpointDefinition.Name}_{tag}";
 
         SubscriptionApiResponse<IReadOnlyCollection<SubscriptionDefinition>> subscriptionConfigList = await this.SubscriptionServiceClient.GetSubscriptionConfigurationsAsync(cancellationToken);
+
+        if (!subscriptionConfigList.IsSuccessStatusCode)
+            return Results.Fail($"Error getting subscription configurations Status Code = {subscriptionConfigList.StatusCode}");
 
         if (subscriptionConfigList.Value.SingleOrDefault(x => x.SubscriptionId == subscriptionId) == null) {
             SubscriptionConfigurationRequest subscriptionConfigurationRequest = new();
@@ -113,8 +119,6 @@ public abstract class BaseDockerHelper {
         this.SetImageDetails(ContainerType.EstateManagementUI, ("stuartferguson/estatemanagementui:master", true));
         this.SetImageDetails(ContainerType.EstateReporting, ("stuartferguson/estatereportingapi:master", true));
         this.SetImageDetails(ContainerType.SubscriptionService, ("stuartferguson/subscriptionservice:master", true));
-
-        this.HostPorts = new Dictionary<ContainerType, Int32>();
 
         var httpClient = new HttpClient(new SocketsHttpHandler {
                                                                    SslOptions = new SslClientAuthenticationOptions {
@@ -180,14 +184,7 @@ public abstract class BaseDockerHelper {
                                _ => throw new InvalidOperationException($"No host port mapping exists for container type [{containerType}]")
                            };
 
-        KeyValuePair<ContainerType, Int32> details = this.HostPorts.SingleOrDefault(c => c.Key == containerType);
-        if (!details.Equals(default(KeyValuePair<ContainerType, (String, Boolean)>))) {
-            // Found so we can overwrite
-            this.HostPorts[containerType] = portValue;
-        }
-        else {
-            this.HostPorts.Add(containerType, portValue);
-        }
+        this.HostPorts[containerType] = portValue;
     }
 
     public void SetImageDetails(ContainerType key, (String imageName, Boolean useLatest) newDetails) {
@@ -316,7 +313,8 @@ public abstract class BaseDockerHelper {
                     await builtContainer.StartAsync(cancellationToken);
                     containerStarted = true;
 
-                    this.Containers.Add((dockerService, builtContainer));
+                    lock (this.ContainerStateLock)
+                        this.Containers.Add((dockerService, builtContainer));
                 }
                 catch {
                     await this.CaptureContainerLogs(builtContainer, cancellationToken);
@@ -874,7 +872,9 @@ public abstract class NewDockerHelper : BaseDockerHelper {
 
         foreach ((String IndexName, String endpointName, String tag) subscription in subscriptions) {
             var endpoint = endpointDefinitions.SingleOrDefault(e => e.Name == subscription.endpointName);
-            await this.CreateSubscription(endpoint, subscription.IndexName, subscription.tag, CancellationToken.None);
+            Result result = await this.CreateSubscription(endpoint, subscription.IndexName, subscription.tag, cancellationToken);
+            if (!result.IsSuccess())
+                throw new InvalidOperationException(result.GetErrorMessage() ?? "Subscription creation failed.");
         }
     }
 
@@ -954,13 +954,11 @@ public abstract class NewDockerHelper : BaseDockerHelper {
                 await this.StopContainersForScenarioRun(DockerServices.None).ConfigureAwait(false);
             }
             catch (Exception cleanupException) {
-                //this.DisposeIntegrationTestCertificate();
                 throw new AggregateException("Scenario container startup failed and cleanup also failed.",
                     startupException,
                     cleanupException);
             }
 
-            //this.DisposeIntegrationTestCertificate();
             throw;
         }
     }
@@ -1116,6 +1114,54 @@ public abstract class NewDockerHelper : BaseDockerHelper {
 
 
     public override async Task StopContainersForScenarioRun(DockerServices sharedDockerServices) {
+        List<Exception> errors = [];
+        foreach ((DockerServices service, IContainer container) in this.Containers.AsEnumerable().Reverse().ToList()) {
+            if (service != DockerServices.None && (sharedDockerServices & service) == service)
+                continue;
+            try {
+                if (!this.StoppedContainers.Contains(container)) {
+                    await container.StopAsync(CancellationToken.None).ConfigureAwait(false);
+                    this.StoppedContainers.Add(container);
+                }
+                await container.DisposeAsync().ConfigureAwait(false);
+                this.StoppedContainers.Remove(container);
+                this.Containers.RemoveAll(entry => ReferenceEquals(entry.Item2, container));
+            }
+            catch (Exception ex) {
+                errors.Add(ex);
+            }
+        }
+
+        // Retained containers may still depend on the network and certificate.
+        if (this.Containers.Count == 0) {
+            foreach (INetwork network in this.TestNetworks.AsEnumerable().Reverse().ToList()) {
+                try {
+                    if (!this.DeletedNetworks.Contains(network)) {
+                        await network.DeleteAsync(CancellationToken.None).ConfigureAwait(false);
+                        this.DeletedNetworks.Add(network);
+                    }
+                    await network.DisposeAsync().ConfigureAwait(false);
+                    this.DeletedNetworks.Remove(network);
+                    this.TestNetworks.RemoveAll(entry => ReferenceEquals(entry, network));
+                }
+                catch (Exception ex) {
+                    errors.Add(ex);
+                }
+            }
+        }
+
+        if (this.Containers.Count == 0 && this.TestNetworks.Count == 0) {
+            try {
+                this.IntegrationTestCertificate?.Dispose();
+                this.IntegrationTestCertificate = null;
+                this.HostPorts.Clear();
+            }
+            catch (Exception ex) {
+                errors.Add(ex);
+            }
+        }
+        if (errors.Count > 0)
+            throw new AggregateException("Scenario resource cleanup failed.", errors);
     }
 
     protected virtual List<String> GetRequiredProjections() {

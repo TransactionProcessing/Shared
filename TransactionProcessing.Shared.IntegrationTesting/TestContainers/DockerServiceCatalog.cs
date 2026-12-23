@@ -19,20 +19,20 @@ internal static class DockerServiceCatalog
     // Keep service builders and startup order explicit in the helper.
     internal static IReadOnlyList<DockerServiceMetadata> Services { get; } =
     [
-        new(DockerServices.SqlServer, ContainerType.SqlServer, "mcr.microsoft.com/mssql/server:2025-latest", DockerPorts.SqlServerDockerPort, "sqlserver", DockerReadiness.Sql),
-        new(DockerServices.KurrentDb, ContainerType.KurrentDb, "kurrentplatform/kurrentdb:26.2.2", DockerPorts.KurrentDbHttpDockerPort, "kurrentdb", DockerReadiness.KurrentDb),
-        new(DockerServices.MessagingService, ContainerType.MessagingService, "stuartferguson/messagingservice:master", DockerPorts.MessagingServiceDockerPort, "messaging", DockerReadiness.HttpsHealth, "messaging-service", "Messaging Service"),
-        new(DockerServices.SecurityService, ContainerType.SecurityService, "stuartferguson/securityservice:master", DockerPorts.SecurityServiceDockerPort, "securityservice", DockerReadiness.HttpsHealth, "security-service", "Security Service"),
-        new(DockerServices.CallbackHandler, ContainerType.CallbackHandler, "stuartferguson/callbackhandler:master", DockerPorts.CallbackHandlerDockerPort, "callbackhandler", DockerReadiness.HttpsHealth, "callback-handler", "Callback Handler"),
+        new(DockerServices.SqlServer, ContainerType.SqlServer, "mcr.microsoft.com/mssql/server:2025-latest", DockerPorts.SqlServerPort, "sqlserver", DockerReadiness.Sql),
+        new(DockerServices.KurrentDb, ContainerType.KurrentDb, "kurrentplatform/kurrentdb:26.2.2", DockerPorts.KurrentDbHttpPort, "kurrentdb", DockerReadiness.KurrentDb),
+        new(DockerServices.MessagingService, ContainerType.MessagingService, "stuartferguson/messagingservice:master", DockerPorts.MessagingServicePort, "messaging", DockerReadiness.HttpsHealth, "messaging-service", "Messaging Service"),
+        new(DockerServices.SecurityService, ContainerType.SecurityService, "stuartferguson/securityservice:master", DockerPorts.SecurityServicePort, "securityservice", DockerReadiness.HttpsHealth, "security-service", "Security Service"),
+        new(DockerServices.CallbackHandler, ContainerType.CallbackHandler, "stuartferguson/callbackhandler:master", DockerPorts.CallbackHandlerPort, "callbackhandler", DockerReadiness.HttpsHealth, "callback-handler", "Callback Handler"),
         new(DockerServices.TestHost, ContainerType.TestHost, "stuartferguson/testhosts:master", DockerPorts.TestHostPort, "testhosts", DockerReadiness.HttpsHealth, "test-hosts", "Test Hosts"),
-        new(DockerServices.TransactionProcessor, ContainerType.TransactionProcessor, "stuartferguson/transactionprocessor:master", DockerPorts.TransactionProcessorDockerPort, "transaction", DockerReadiness.HttpsHealth, "transaction-processor", "Transaction Processor"),
-        new(DockerServices.FileProcessor, ContainerType.FileProcessor, "stuartferguson/fileprocessor:master", DockerPorts.FileProcessorDockerPort, "fileprocessor", DockerReadiness.HttpsHealth, "file-processor", "File Processor"),
-        new(DockerServices.TransactionProcessorAcl, ContainerType.TransactionProcessorAcl, "stuartferguson/transactionprocessoracl:master", DockerPorts.TransactionProcessorAclDockerPort, "transactionacl", DockerReadiness.HttpsHealth, "transaction-processor-acl", "Transaction Processor ACL"),
-        new(DockerServices.ConfigurationHost, ContainerType.ConfigurationHost, "stuartferguson/mobileconfiguration:master", DockerPorts.ConfigHostDockerPort, "mobileconfighost", DockerReadiness.HttpsHealth, "mobile-configuration", "Mobile Configuration"),
-        new(DockerServices.ConfigurationService, ContainerType.ConfigurationService, "stuartferguson/configurationservice:master", DockerPorts.ConfigServiceDockerPort, "configservice", DockerReadiness.HttpsHealth, "configuration-service", "Configuration Service"),
-        new(DockerServices.EstateManagementUI, ContainerType.EstateManagementUI, "stuartferguson/estatemanagementui:master", DockerPorts.EstateManagementUIDockerPort, "estateadministrationui", DockerReadiness.HttpsHealth, "estate-management-ui", "Estate Management UI"),
-        new(DockerServices.EstateReporting, ContainerType.EstateReporting, "stuartferguson/estatereportingapi:master", DockerPorts.EstateReportingDockerPort, "estatereporting", DockerReadiness.HttpsHealth, "estate-reporting-api", "Estate Reporting"),
-        new(DockerServices.SubscriptionService, ContainerType.SubscriptionService, "stuartferguson/subscriptionservice:master", DockerPorts.SubscriptionServiceDockerPort, "subscriptionservice", DockerReadiness.None)
+        new(DockerServices.TransactionProcessor, ContainerType.TransactionProcessor, "stuartferguson/transactionprocessor:master", DockerPorts.TransactionProcessorPort, "transaction", DockerReadiness.HttpsHealth, "transaction-processor", "Transaction Processor"),
+        new(DockerServices.FileProcessor, ContainerType.FileProcessor, "stuartferguson/fileprocessor:master", DockerPorts.FileProcessorPort, "fileprocessor", DockerReadiness.HttpsHealth, "file-processor", "File Processor"),
+        new(DockerServices.TransactionProcessorAcl, ContainerType.TransactionProcessorAcl, "stuartferguson/transactionprocessoracl:master", DockerPorts.TransactionProcessorAclPort, "transactionacl", DockerReadiness.HttpsHealth, "transaction-processor-acl", "Transaction Processor ACL"),
+        new(DockerServices.ConfigurationHost, ContainerType.ConfigurationHost, "stuartferguson/mobileconfiguration:master", DockerPorts.ConfigurationHostPort, "mobileconfighost", DockerReadiness.HttpsHealth, "mobile-configuration", "Mobile Configuration"),
+        new(DockerServices.ConfigurationService, ContainerType.ConfigurationService, "stuartferguson/configurationservice:master", DockerPorts.ConfigServicePort, "configservice", DockerReadiness.HttpsHealth, "configuration-service", "Configuration Service"),
+        new(DockerServices.EstateManagementUI, ContainerType.EstateManagementUI, "stuartferguson/estatemanagementui:master", DockerPorts.EstateManagementUiPort, "estateadministrationui", DockerReadiness.HttpsHealth, "estate-management-ui", "Estate Management UI"),
+        new(DockerServices.EstateReporting, ContainerType.EstateReporting, "stuartferguson/estatereportingapi:master", DockerPorts.EstateReportingPort, "estatereporting", DockerReadiness.HttpsHealth, "estate-reporting-api", "Estate Reporting"),
+        new(DockerServices.SubscriptionService, ContainerType.SubscriptionService, "stuartferguson/subscriptionservice:master", DockerPorts.SubscriptionServicePort, "subscriptionservice", DockerReadiness.None)
     ];
 
     private static readonly IReadOnlyDictionary<DockerServices, DockerServiceMetadata> ByService =
