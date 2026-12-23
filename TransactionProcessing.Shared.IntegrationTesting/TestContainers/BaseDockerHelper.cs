@@ -1,4 +1,4 @@
-using DotNet.Testcontainers.Builders;
+/*using DotNet.Testcontainers.Builders;
 using DotNet.Testcontainers.Containers;
 using DotNet.Testcontainers.Networks;
 using TransactionProcessing.UnionResults;
@@ -7,7 +7,6 @@ using TransactionProcessing.Shared.Serialisation;
 
 namespace TransactionProcessing.Shared.IntegrationTesting.TestContainers;
 
-using Docker.DotNet;
 using HealthChecks;
 using KurrentDB.Client;
 using Logger;
@@ -202,9 +201,9 @@ public abstract class BaseDockerHelper{
             {"AppSettings:ClientId", this.ClientDetails.clientId},
             {"AppSettings:ClientSecret", this.ClientDetails.clientSecret},
             //{"AppSettings:HttpClientIgnoreCertificateErrors", "true"},
-            {"AppSettings:MessagingServiceApi", $"https://{this.MessagingServiceContainerName}:{DockerPorts.MessagingServiceDockerPort}"},
-            {"AppSettings:TransactionProcessorApi", $"https://{this.TransactionProcessorContainerName}:{DockerPorts.TransactionProcessorDockerPort}"},
-            {"AppSettings:FileProcessorApi", $"https://{this.FileProcessorContainerName}:{DockerPorts.FileProcessorDockerPort}"},
+            {"AppSettings:MessagingServiceApi", $"https://{this.MessagingServiceContainerName}:{DockerPorts.MessagingServicePort}"},
+            {"AppSettings:TransactionProcessorApi", $"https://{this.TransactionProcessorContainerName}:{DockerPorts.TransactionProcessorPort}"},
+            {"AppSettings:FileProcessorApi", $"https://{this.FileProcessorContainerName}:{DockerPorts.FileProcessorPort}"},
             {"ConnectionStrings:HealthCheck", this.SetConnectionString("master", this.UseSecureSqlServerDatabase)},
             {"EventStoreSettings:Insecure", this.IsSecureKurrentDb.ToString()}
             
@@ -260,13 +259,6 @@ public abstract class BaseDockerHelper{
 
         return startupGroups;
     }
-
-    public static DockerClient GetDockerHost() {
-        Docker.DotNet.DockerClientBuilder b = new DockerClientBuilder();
-        DockerClient docker = b.Build();
-        return docker;
-    }
-    
 
     public Int32? GetHostPort(ContainerType key) =>
         key switch {
@@ -338,7 +330,7 @@ public abstract class BaseDockerHelper{
             environmentVariables.Add(additionalEnvironmentVariable.Key, additionalEnvironmentVariable.Value);
         }
 
-        this.ConfigureHttpsContainer(environmentVariables, DockerPorts.CallbackHandlerDockerPort);
+        this.ConfigureHttpsContainer(environmentVariables, DockerPorts.CallbackHandlerPort);
 
         (String imageName, Boolean useLatest) imageDetails = this.GetRequiredImageDetails(ContainerType.CallbackHandler);
 
@@ -346,7 +338,7 @@ public abstract class BaseDockerHelper{
             .WithName(this.CallbackHandlerContainerName)  // similar to WithName()
             .WithEnvironment(environmentVariables)
             .MountHostFolder(this.HostTraceFolder)
-            .WithPortBinding(DockerPorts.CallbackHandlerDockerPort, true);
+            .WithPortBinding(DockerPorts.CallbackHandlerPort, true);
 
         callbackHandlerContainer = this.MountIntegrationTestCertificate(callbackHandlerContainer);
 
@@ -424,7 +416,7 @@ public abstract class BaseDockerHelper{
 
         kurrentDbContainer = kurrentDbContainer.WithName(this.KurrentDbContainerName)  // similar to WithName()
             .WithEnvironment(environmentVariables)
-            .WithPortBinding(DockerPorts.KurrentDbHttpDockerPort, true);
+            .WithPortBinding(DockerPorts.KurrentDbHttpPort, true);
         
         return kurrentDbContainer;
     }
@@ -453,7 +445,7 @@ public abstract class BaseDockerHelper{
             environmentVariables.Add(additionalEnvironmentVariable.Key, additionalEnvironmentVariable.Value);
         }
 
-        this.ConfigureHttpsContainer(environmentVariables, DockerPorts.FileProcessorDockerPort);
+        this.ConfigureHttpsContainer(environmentVariables, DockerPorts.FileProcessorPort);
 
         (String imageName, Boolean useLatest) imageDetails = this.GetRequiredImageDetails(ContainerType.FileProcessor);
 
@@ -461,7 +453,7 @@ public abstract class BaseDockerHelper{
             .WithName(this.FileProcessorContainerName)  // similar to WithName()
             .WithEnvironment(environmentVariables)
             .MountHostFolder(this.HostTraceFolder)
-            .WithPortBinding(DockerPorts.FileProcessorDockerPort, true);
+            .WithPortBinding(DockerPorts.FileProcessorPort, true);
 
         fileProcessorContainer = this.MountIntegrationTestCertificate(fileProcessorContainer);
         
@@ -486,7 +478,7 @@ public abstract class BaseDockerHelper{
         environmentVariables.Remove("AppSettings:ClientSecret");
 
         environmentVariables.Add("AppSettings:Authority", $"https://{this.SecurityServiceContainerName}:0");  // The port is set to 0 to stop defaulting to 443
-        environmentVariables.Add("AppSettings:SecurityServiceLocalPort", $"{DockerPorts.SecurityServiceDockerPort}");
+        environmentVariables.Add("AppSettings:SecurityServiceLocalPort", $"{DockerPorts.SecurityServicePort}");
         environmentVariables.Add("AppSettings:SecurityServicePort", $"{this.SecurityServicePort}");
         environmentVariables.Add("AppSettings:IsIntegrationTest", "true");
         environmentVariables.Add("EstateManagementScope", "estateManagement");
@@ -498,10 +490,10 @@ public abstract class BaseDockerHelper{
         environmentVariables.Add($"DataReloadConfig:DefaultInSeconds", "1");
         environmentVariables.Add(
             "AppSettings:EstateReportingApi",
-            $"https://{this.EstateReportingContainerName}:{DockerPorts.EstateReportingDockerPort}");
+            $"https://{this.EstateReportingContainerName}:{DockerPorts.EstateReportingPort}");
         environmentVariables.Add("ConnectionStrings:TransactionProcessorReadModel", this.SetConnectionString("TransactionProcessorReadModel", this.UseSecureSqlServerDatabase));
 
-        this.ConfigureHttpsContainer(environmentVariables, DockerPorts.EstateManagementUIDockerPort);
+        this.ConfigureHttpsContainer(environmentVariables, DockerPorts.EstateManagementUiPort);
 
         (String imageName, Boolean useLatest) imageDetails = this.GetRequiredImageDetails(ContainerType.EstateManagementUI);
 
@@ -509,7 +501,7 @@ public abstract class BaseDockerHelper{
             .WithName(this.EstateManagementUiContainerName)
             .WithEnvironment(environmentVariables)
             .MountHostFolder(this.HostTraceFolder)
-            .WithPortBinding(DockerPorts.EstateManagementUIDockerPort,true);
+            .WithPortBinding(DockerPorts.EstateManagementUiPort,true);
 
         containerBuilder = this.MountIntegrationTestCertificate(containerBuilder);
 
@@ -522,14 +514,14 @@ public abstract class BaseDockerHelper{
         Dictionary<String, String> environmentVariables = new();
         environmentVariables.Add("ConnectionStrings:KurrentDb", this.GenerateKurrentDbConnectionString());
         environmentVariables.Add("ConnectionStrings:SubscriptionServiceDb", this.SetConnectionString("SubscriptionService", this.UseSecureSqlServerDatabase));
-        this.ConfigureHttpsContainer(environmentVariables, DockerPorts.SubscriptionServiceDockerPort);
+        this.ConfigureHttpsContainer(environmentVariables, DockerPorts.SubscriptionServicePort);
         
         (String imageName, Boolean useLatest) imageDetails = this.GetRequiredImageDetails(ContainerType.SubscriptionService);
 
         ContainerBuilder subscriptionServiceContainer = new ContainerBuilder(imageDetails.imageName).WithName(this.SubscriptionServiceContainerName)
                                                                                                     .WithEnvironment(environmentVariables)
                                                                                                     .MountHostFolder(this.HostTraceFolder)
-                                                                                                    .WithPortBinding(DockerPorts.SubscriptionServiceDockerPort, true);
+                                                                                                    .WithPortBinding(DockerPorts.SubscriptionServicePort, true);
 
         subscriptionServiceContainer = this.MountIntegrationTestCertificate(subscriptionServiceContainer);
 
@@ -544,14 +536,14 @@ public abstract class BaseDockerHelper{
         environmentVariables.Add(
             "ConnectionStrings:ConfigurationDatabase",
             this.SetConnectionString("master", this.UseSecureSqlServerDatabase));
-        this.ConfigureHttpsContainer(environmentVariables, DockerPorts.ConfigHostDockerPort);
+        this.ConfigureHttpsContainer(environmentVariables, DockerPorts.ConfigurationHostPort);
 
         (String imageName, Boolean useLatest) imageDetails = this.GetRequiredImageDetails(ContainerType.ConfigurationHost);
 
         ContainerBuilder configHostContainer = new ContainerBuilder(imageDetails.imageName).WithName(this.ConfigHostContainerName)
                                                                                            .WithEnvironment(environmentVariables)
                                                                                            .MountHostFolder(this.HostTraceFolder)
-                                                                                           .WithPortBinding(DockerPorts.ConfigHostDockerPort, true);
+                                                                                           .WithPortBinding(DockerPorts.ConfigurationHostPort, true);
 
         configHostContainer = this.MountIntegrationTestCertificate(configHostContainer);
 
@@ -583,13 +575,13 @@ public abstract class BaseDockerHelper{
             environmentVariables[item.Key] = item.Value;
         }
 
-        this.ConfigureHttpsContainer(environmentVariables, DockerPorts.ConfigServiceDockerPort);
+        this.ConfigureHttpsContainer(environmentVariables, DockerPorts.ConfigServicePort);
         (String imageName, Boolean useLatest) imageDetails = this.GetRequiredImageDetails(ContainerType.ConfigurationService);
         ContainerBuilder container = new ContainerBuilder(imageDetails.imageName)
             .WithName(this.ConfigServiceContainerName)
             .WithEnvironment(environmentVariables)
             .MountHostFolder(this.HostTraceFolder)
-            .WithPortBinding(DockerPorts.ConfigServiceDockerPort, true);
+            .WithPortBinding(DockerPorts.ConfigServicePort, true);
 
         return this.MountIntegrationTestCertificate(container);
     }
@@ -609,7 +601,7 @@ public abstract class BaseDockerHelper{
             environmentVariables.Add(additionalEnvironmentVariable.Key, additionalEnvironmentVariable.Value);
         }
 
-        this.ConfigureHttpsContainer(environmentVariables, DockerPorts.MessagingServiceDockerPort);
+        this.ConfigureHttpsContainer(environmentVariables, DockerPorts.MessagingServicePort);
 
         (String imageName, Boolean useLatest) imageDetails = this.GetRequiredImageDetails(ContainerType.MessagingService);
 
@@ -618,7 +610,7 @@ public abstract class BaseDockerHelper{
                                                                                                  .MountHostFolder(this.HostTraceFolder);
 
         messagingServiceContainer = messagingServiceContainer
-            .WithPortBinding(DockerPorts.MessagingServiceDockerPort, true);
+            .WithPortBinding(DockerPorts.MessagingServicePort, true);
 
         messagingServiceContainer = this.MountIntegrationTestCertificate(messagingServiceContainer);
         
@@ -637,8 +629,8 @@ public abstract class BaseDockerHelper{
         }
 
         Dictionary<String, String> environmentVariables = this.GetCommonEnvironmentVariables();
-        environmentVariables.Add("ServiceOptions:PublicOrigin", $"https://{this.SecurityServiceContainerName}:{DockerPorts.SecurityServiceDockerPort}");
-        environmentVariables.Add("ServiceOptions:IssuerUrl", $"https://{this.SecurityServiceContainerName}:{DockerPorts.SecurityServiceDockerPort}");
+        environmentVariables.Add("ServiceOptions:PublicOrigin", $"https://{this.SecurityServiceContainerName}:{DockerPorts.SecurityServicePort}");
+        environmentVariables.Add("ServiceOptions:IssuerUrl", $"https://{this.SecurityServiceContainerName}:{DockerPorts.SecurityServicePort}");
         environmentVariables.Add("ASPNETCORE_ENVIRONMENT", "IntegrationTest");
         //environmentVariables.Add("urls", $"https://*:{DockerPorts.SecurityServiceDockerPort}");
         //environmentVariables.Add("ServiceOptions:KestrelOptions:Path", this.IntegrationTestCertificate.GetContainerCertificatePath());
@@ -665,7 +657,7 @@ public abstract class BaseDockerHelper{
             }
         }
 
-        this.ConfigureHttpsContainer(environmentVariables, DockerPorts.SecurityServiceDockerPort);
+        this.ConfigureHttpsContainer(environmentVariables, DockerPorts.SecurityServicePort);
 
         var imageDetails = this.GetRequiredImageDetails(ContainerType.SecurityService);
 
@@ -678,10 +670,10 @@ public abstract class BaseDockerHelper{
 
         Int32? hostPort = this.GetHostPort(ContainerType.SecurityService);
         if (hostPort is null or <= 0) {
-            securityServiceContainer = securityServiceContainer.WithPortBinding(DockerPorts.SecurityServiceDockerPort, true);
+            securityServiceContainer = securityServiceContainer.WithPortBinding(DockerPorts.SecurityServicePort, true);
         }
         else {
-            securityServiceContainer = securityServiceContainer.WithPortBinding(DockerPorts.SecurityServiceDockerPort, hostPort.Value);
+            securityServiceContainer = securityServiceContainer.WithPortBinding(DockerPorts.SecurityServicePort, hostPort.Value);
         }
 
         return securityServiceContainer;
@@ -744,7 +736,7 @@ public abstract class BaseDockerHelper{
             environmentVariables.Add(additionalEnvironmentVariable.Key, additionalEnvironmentVariable.Value);
         }
 
-        this.ConfigureHttpsContainer(environmentVariables, DockerPorts.EstateReportingDockerPort);
+        this.ConfigureHttpsContainer(environmentVariables, DockerPorts.EstateReportingPort);
 
         (String imageName, Boolean useLatest) imageDetails = this.GetRequiredImageDetails(ContainerType.EstateReporting);
 
@@ -752,7 +744,7 @@ public abstract class BaseDockerHelper{
             .WithName(this.EstateReportingContainerName)  // similar to WithName()
             .WithEnvironment(environmentVariables)
             .MountHostFolder(this.HostTraceFolder)
-            .WithPortBinding(DockerPorts.EstateReportingDockerPort, true);
+            .WithPortBinding(DockerPorts.EstateReportingPort, true);
 
         estateReportingContainer = this.MountIntegrationTestCertificate(estateReportingContainer);
 
@@ -778,7 +770,7 @@ public abstract class BaseDockerHelper{
             environmentVariables.Add(additionalEnvironmentVariable.Key, additionalEnvironmentVariable.Value);
         }
 
-        this.ConfigureHttpsContainer(environmentVariables, DockerPorts.TransactionProcessorAclDockerPort);
+        this.ConfigureHttpsContainer(environmentVariables, DockerPorts.TransactionProcessorAclPort);
 
         (String imageName, Boolean useLatest) imageDetails = this.GetRequiredImageDetails(ContainerType.TransactionProcessorAcl);
 
@@ -786,7 +778,7 @@ public abstract class BaseDockerHelper{
             .WithName(this.TransactionProcessorAclContainerName)  // similar to WithName()
             .WithEnvironment(environmentVariables)
             .MountHostFolder(this.HostTraceFolder)
-            .WithPortBinding(DockerPorts.TransactionProcessorAclDockerPort, true);
+            .WithPortBinding(DockerPorts.TransactionProcessorAclPort, true);
 
         transactionProcessorACLContainer = this.MountIntegrationTestCertificate(transactionProcessorACLContainer);
 
@@ -810,7 +802,7 @@ public abstract class BaseDockerHelper{
             environmentVariables.Add(additionalEnvironmentVariable.Key, additionalEnvironmentVariable.Value);
         }
 
-        this.ConfigureHttpsContainer(environmentVariables, DockerPorts.TransactionProcessorDockerPort);
+        this.ConfigureHttpsContainer(environmentVariables, DockerPorts.TransactionProcessorPort);
 
         (String imageName, Boolean useLatest) imageDetails = this.GetRequiredImageDetails(ContainerType.TransactionProcessor);
 
@@ -818,7 +810,7 @@ public abstract class BaseDockerHelper{
             .WithName(this.TransactionProcessorContainerName)  // similar to WithName()
             .WithEnvironment(environmentVariables)
             .MountHostFolder(this.HostTraceFolder)
-            .WithPortBinding(DockerPorts.TransactionProcessorDockerPort, true);
+            .WithPortBinding(DockerPorts.TransactionProcessorPort, true);
 
         transactionProcessorContainer = this.MountIntegrationTestCertificate(transactionProcessorContainer);
 
@@ -1094,13 +1086,13 @@ public abstract class BaseDockerHelper{
     }
     
     protected virtual String GenerateKurrentDbConnectionString(String userName = "admin", String password = "changeit"){
-        String eventStoreAddress = $"esdb://{userName}:{password}@{this.KurrentDbContainerName}:{DockerPorts.KurrentDbHttpDockerPort}?tls=false";
+        String eventStoreAddress = $"esdb://{userName}:{password}@{this.KurrentDbContainerName}:{DockerPorts.KurrentDbHttpPort}?tls=false";
 
         return eventStoreAddress;
     }
 
     protected virtual Int32 GetSecurityServicePort(){
-        return DockerPorts.SecurityServiceDockerPort;
+        return DockerPorts.SecurityServicePort;
     }
 
     protected virtual List<String> GetRequiredProjections(){
@@ -1347,7 +1339,7 @@ public abstract class BaseDockerHelper{
                 {
                     containerBuilder = containerBuilder.WithEnvironment(
                         "CONFIG_SERVICE_URL",
-                        $"https://{this.ConfigServiceContainerName}:{DockerPorts.ConfigServiceDockerPort}");
+                        $"https://{this.ConfigServiceContainerName}:{DockerPorts.ConfigServicePort}");
                 }
 
                 foreach (INetwork networkService in networkServices) {
@@ -1468,50 +1460,50 @@ public abstract class BaseDockerHelper{
 
         switch (type) {
             case ContainerType.KurrentDb:
-                Int32 port = GetPort(DockerPorts.KurrentDbHttpDockerPort);
+                Int32 port = GetPort(DockerPorts.KurrentDbHttpPort);
                 KurrentDbHttpPort = port;
                 if (IsSecureKurrentDb)
                     KurrentDbSecureHttpPort = port;
                 break;
 
             case ContainerType.MessagingService: 
-                MessagingServicePort = GetPort(DockerPorts.MessagingServiceDockerPort); 
+                MessagingServicePort = GetPort(DockerPorts.MessagingServicePort); 
                 break;
             case ContainerType.SecurityService: 
-                SecurityServicePort = GetPort(DockerPorts.SecurityServiceDockerPort);
+                SecurityServicePort = GetPort(DockerPorts.SecurityServicePort);
                 break;
             case ContainerType.CallbackHandler: 
-                CallbackHandlerPort = GetPort(DockerPorts.CallbackHandlerDockerPort); 
+                CallbackHandlerPort = GetPort(DockerPorts.CallbackHandlerPort); 
                 break;
             case ContainerType.TestHost: 
                 TestHostServicePort = GetPort(DockerPorts.TestHostPort);
                 break;
             case ContainerType.TransactionProcessor:
-                TransactionProcessorPort = GetPort(DockerPorts.TransactionProcessorDockerPort); 
+                TransactionProcessorPort = GetPort(DockerPorts.TransactionProcessorPort); 
                 break;
             case ContainerType.FileProcessor: 
-                FileProcessorPort = GetPort(DockerPorts.FileProcessorDockerPort); 
+                FileProcessorPort = GetPort(DockerPorts.FileProcessorPort); 
                 break;
             case ContainerType.TransactionProcessorAcl: 
-                TransactionProcessorAclPort = GetPort(DockerPorts.TransactionProcessorAclDockerPort); 
+                TransactionProcessorAclPort = GetPort(DockerPorts.TransactionProcessorAclPort); 
                 break;
             case ContainerType.ConfigurationHost:
-                ConfigHostPort = GetPort(DockerPorts.ConfigHostDockerPort);
+                ConfigHostPort = GetPort(DockerPorts.ConfigurationHostPort);
                 break;
             case ContainerType.ConfigurationService:
-                ConfigServicePort = GetPort(DockerPorts.ConfigServiceDockerPort);
+                ConfigServicePort = GetPort(DockerPorts.ConfigServicePort);
                 break;
             case ContainerType.EstateManagementUI:
-                EstateManagementUiPort = GetPort(DockerPorts.EstateManagementUIDockerPort);
+                EstateManagementUiPort = GetPort(DockerPorts.EstateManagementUiPort);
                 break;
             case ContainerType.SqlServer:
-                SqlServerPort = GetPort(DockerPorts.SqlServerDockerPort);
+                SqlServerPort = GetPort(DockerPorts.SqlServerPort);
                 break;
             case ContainerType.EstateReporting:
-                EstateReportingPort = GetPort(DockerPorts.EstateReportingDockerPort);
+                EstateReportingPort = GetPort(DockerPorts.EstateReportingPort);
                 break;
             case ContainerType.SubscriptionService:
-                SubscriptionServicePort = GetPort(DockerPorts.SubscriptionServiceDockerPort);
+                SubscriptionServicePort = GetPort(DockerPorts.SubscriptionServicePort);
                 break;
 
         }
@@ -1559,3 +1551,4 @@ public abstract class BaseDockerHelper{
     }
 
 }
+*/

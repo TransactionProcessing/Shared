@@ -12,13 +12,13 @@
 
   <ItemGroup>
     <ProjectReference Include="..\TransactionProcessing.Shared.Logger\TransactionProcessing.Shared.Logger.csproj" PrivateAssets="All" />
-    <ProjectReference Include="..\src\TransactionProcessing.UnionResults\TransactionProcessing.UnionResults.csproj" />
-    <ProjectReference Include="..\TransactionProcessing.UnionResults\TransactionProcessing.UnionResults.csproj" />
+    <ProjectReference Include="..\TransactionProcessing.UnionResults\TransactionProcessing.UnionResults.csproj" PrivateAssets="All" />
   </ItemGroup>
 
 	<Target Name="IncludeP2PAssets">
 		<ItemGroup>
 			<BuildOutputInPackage Include="$(OutputPath)TransactionProcessing.Shared.Logger.dll" />
+			<BuildOutputInPackage Include="$(OutputPath)TransactionProcessing.UnionResults.dll" />
 		</ItemGroup>
 	</Target>
 

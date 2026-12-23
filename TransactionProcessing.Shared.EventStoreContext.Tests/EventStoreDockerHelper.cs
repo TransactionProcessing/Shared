@@ -1,15 +1,13 @@
 using System.Diagnostics;
-using System.Threading;
 using KurrentDB.Client;
 using TransactionProcessing.Shared.IntegrationTesting;
-using TransactionProcessing.Shared.IntegrationTesting.TestContainers;
 using DotNet.Testcontainers.Builders;
 using DotNet.Testcontainers.Containers;
 using DotNet.Testcontainers.Networks;
 
 namespace TransactionProcessing.Shared.EventStoreContext.Tests;
 
-public class EventStoreDockerHelper : TransactionProcessing.Shared.IntegrationTesting.TestContainers.DockerHelper
+public class EventStoreDockerHelper : TransactionProcessing.Shared.IntegrationTesting.Docker.NewDockerHelper
 {
     public async Task StartContainers(
         Boolean isSecureEventStore,
@@ -63,54 +61,28 @@ public class EventStoreDockerHelper : TransactionProcessing.Shared.IntegrationTe
         this.SetupContainerNames();
 
         this.RequiredDockerServices = services;
-
-        ContainerBuilder SetupSecureEventStoreContainerLocal()
-        {
-            this.IsSecureKurrentDb = true;
-
-            this.KurrentDbContainerName = "UnitTestKurrentDb_Secure";
-
-            return this.SetupKurrentDbContainer().WithReuse(true);
-        }
-
+        
         ContainerBuilder SetupInsecureEventStoreContainerLocal()
         {
-            this.IsSecureKurrentDb = false;
-
-            this.KurrentDbContainerName = "UnitTestKurrentDb_Insecure";
-
-            return this.SetupKurrentDbContainer().WithReuse(true);
+            this.ContainerNames[ContainerType.KurrentDb] = "UnitTestKurrentDb_Insecure";
+            
+            return this.ConfigureKurrentDbContainer().WithReuse(true);
         }
 
-        await this.StartContainer2(SetupSecureEventStoreContainerLocal,
+        await this.StartContainer(SetupInsecureEventStoreContainerLocal,
                                   new List<INetwork> {
                                                                 networkService
                                                             },
                                   DockerServices.KurrentDb,
                                   cancellationToken);
-
-        await this.StartContainer2(SetupInsecureEventStoreContainerLocal,
-            new List<INetwork> {
-                networkService
-            },
-            DockerServices.KurrentDb,
-            cancellationToken);
     }
 
     public KurrentDBClientSettings CreateEventStoreClientSettings(Boolean secureEventStore, TimeSpan? deadline = null, String userName = "admin", String password = "changeit")
     {
-        String connectionString = secureEventStore switch
-        {
-            true => $"esdb://{userName}:{password}@127.0.0.1:{this.KurrentDbSecureHttpPort}?tls=true&tlsVerifyCert=false",
-            _ => $"esdb://{userName}:{password}@127.0.0.1:{this.KurrentDbHttpPort}?tls=false"
-        };
+        String connectionString = $"esdb://{userName}:{password}@127.0.0.1:{this.HostPorts[ContainerType.KurrentDb]}?tls=false";
 
         KurrentDBClientSettings settings = KurrentDBClientSettings.Create(connectionString);
-        settings.ConnectivitySettings.Insecure = secureEventStore switch
-        {
-            true => false,
-            _ => true
-        };
+        settings.ConnectivitySettings.Insecure = true;
         settings.DefaultDeadline = deadline;
 
         if (!secureEventStore)
@@ -129,22 +101,22 @@ public class EventStoreDockerHelper : TransactionProcessing.Shared.IntegrationTe
 
     public Task PauseKurrentDbContainer()
     {
-        return this.RunDockerCommand($"pause {this.KurrentDbContainerName}");
+        return this.RunDockerCommand($"pause {this.ContainerNames[ContainerType.KurrentDb]}");
     }
 
     public Task UnpauseKurrentDbContainer()
     {
-        return this.RunDockerCommand($"unpause {this.KurrentDbContainerName}");
+        return this.RunDockerCommand($"unpause {this.ContainerNames[ContainerType.KurrentDb]}");
     }
 
     public Task StopEventStoreContainer()
     {
-        return this.RunDockerCommand($"stop -t 0 {this.KurrentDbContainerName}");
+        return this.RunDockerCommand($"stop -t 0 {this.ContainerNames[ContainerType.KurrentDb]}");
     }
 
     public Task StartKurrentDbContainer()
     {
-        return this.RunDockerCommand($"start {this.KurrentDbContainerName}");
+        return this.RunDockerCommand($"start {this.ContainerNames[ContainerType.KurrentDb]}");
     }
 
     private async Task RunDockerCommand(String arguments)

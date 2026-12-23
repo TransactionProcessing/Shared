@@ -65,14 +65,14 @@ public sealed class SqlServerTestRunFixture : IAsyncDisposable
             .WithNetworkAliases(containerName)
             .WithEnvironment("ACCEPT_EULA", "Y")
             .WithEnvironment("SA_PASSWORD", SqlServerPassword)
-            .WithPortBinding(DockerPorts.SqlServerDockerPort, true)
+            .WithPortBinding(DockerPorts.SqlServerPort, true)
             .Build();
         SqlServerTestRunFixture fixture = new(runId, startedAt, containerName, container, network);
 
         try
         {
             await container.StartAsync(cancellationToken).ConfigureAwait(false);
-            fixture.MappedPort = container.GetMappedPublicPort(DockerPorts.SqlServerDockerPort);
+            fixture.MappedPort = container.GetMappedPublicPort(DockerPorts.SqlServerPort);
             await fixture.WaitForReadiness(cancellationToken).ConfigureAwait(false);
             return fixture;
         }
