@@ -10,7 +10,7 @@ This is the compatibility guide for the shared `DockerHelper` in `TransactionPro
 | Change startup order | Override `GetStartupGroups`. Groups run in order and services within a group start concurrently. Include every requested service that should start. |
 | Select readiness | Override `GetReadinessPolicy` for a service and delegate other services to the base implementation. Use `UseHttpsForTestHost` for the TestHosts transport and matching operator URLs. |
 | Configure KurrentDB | Override `KurrentDbConnectionDeadlineMilliseconds` for a deadline. Keep `GenerateKurrentDbConnectionString` or `ConfigureKurrentDbSettings` overrides only when the connection settings require further changes. |
-| Configure SQL | Override `SetConnectionString` for a scenario that needs a different database name or connection string. Use `UseSharedSqlServer` with a caller owned fixture to share SQL. |
+| Configure SQL | Override `SetConnectionString` for a scenario that needs a different database name or connection string. Pass a `SqlServerTestRunFixture` to share SQL. |
 | Select projections and subscriptions | Override `GetRequiredProjections`, projection file or creation methods when needed. Implement `CreateSubscriptions` for the scenario, returning a completed task when none are required. |
 | Run scenario setup and teardown | Override `OnScenarioStarted` and `OnScenarioStopping` for work that belongs inside the shared lifecycle. |
 | Add a container outside the service catalogue | Call `StartExtensionContainer` from `OnScenarioStarted` with its networks and readiness callback. The helper registers it before starting it. |
@@ -86,3 +86,15 @@ Shared changes are in [#1655](https://github.com/TransactionProcessing/Shared/pu
 The Docker-free unit tests cover service mapping and virtual builder dispatch in `DockerServiceCatalogTests`, configuration precedence and validation in `DockerConfigurationTests` and `DockerHelperCompatibilityTests`, builder settings in `DockerContainerBuilderTests`, and readiness selection in `DockerReadinessTests`. `DockerLifecycleHookTests` covers ordering, cancellation and hook failures. `DockerResourceOwnershipTests` covers retained and borrowed resources, cleanup retries and preservation of startup errors. `DockerHelperStartupPlanTests` covers startup groups, shared SQL and projection failures.
 
 Consumer Docker scenarios still need to run against the released Shared package when each consumer migrates.
+
+## Shared SQL Server fixture
+
+`NewDockerHelper` accepts an optional `SqlServerTestRunFixture`. Derived helpers can forward it through their constructor:
+
+```csharp
+public MyDockerHelper(SqlServerTestRunFixture? sharedSql = null) : base(sharedSql) { }
+```
+
+Start the fixture once at test-run scope with `SqlServerTestRunFixture.StartAsync()` and dispose it after all scenarios finish. Pass the same instance to each helper. When SQL is requested, the helper uses the fixture's SQL container and network, and gives each scenario its own database names. Scenario cleanup drops its tracked databases after stopping its containers. The fixture owns the SQL container and network.
+
+Omitting the fixture retains the per-scenario SQL container. Helpers that override `StartContainersForScenarioRun` need to implement the shared-fixture behavior if they bypass the base implementation. The Reqnroll hooks in the integration-test project demonstrate the run lifecycle.

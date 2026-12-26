@@ -6,6 +6,7 @@ using Microsoft.Data.SqlClient;
 using Shouldly;
 using System;
 using System.Collections.Generic;
+using System.Collections.Concurrent;
 using System.Data;
 using System.Globalization;
 using System.IO;
@@ -40,6 +41,9 @@ public abstract class BaseDockerHelper {
     private readonly Object ContainerStateLock = new();
     protected readonly HashSet<IContainer> StoppedContainers = [];
     protected readonly HashSet<INetwork> DeletedNetworks = [];
+    protected SqlServerTestRunFixture? SharedSql { get; }
+    protected readonly ConcurrentDictionary<String, Byte> ScenarioDatabases = new(StringComparer.OrdinalIgnoreCase);
+    protected Boolean UseSharedSql => this.SharedSql != null && (this.RequiredDockerServices & DockerServices.SqlServer) != 0;
     public Guid TestId;
     public ProjectionManager ProjectionManager;
     public ISubscriptionServiceClient SubscriptionServiceClient;
@@ -99,7 +103,8 @@ public abstract class BaseDockerHelper {
         return Results.Ok();
     }
 
-    protected BaseDockerHelper() {
+    protected BaseDockerHelper(SqlServerTestRunFixture? sharedSql = null) {
+        this.SharedSql = sharedSql;
         this.ContainerNames = new Dictionary<ContainerType, String>();
         this.ContainerPorts = new Dictionary<ContainerType, Int32>();
         this.TestNetworks = [];
@@ -235,7 +240,7 @@ public abstract class BaseDockerHelper {
 
     public virtual void SetupContainerNames() {
         // Setup the container names
-        this.ContainerNames.Add(ContainerType.SqlServer, $"sqlserver{this.TestId:N}");
+        this.ContainerNames.Add(ContainerType.SqlServer, this.UseSharedSql ? this.SharedSql!.ContainerName : $"sqlserver{this.TestId:N}");
         this.ContainerNames.Add(ContainerType.KurrentDb, $"kurrentdb{this.TestId:N}");
         this.ContainerNames.Add(ContainerType.SecurityService, $"securityservice{this.TestId:N}");
         this.ContainerNames.Add(ContainerType.TestHost, $"testhosts{this.TestId:N}");
@@ -410,6 +415,10 @@ public abstract class BaseDockerHelper {
         SqlConnectionStringBuilder connectionString = new(this.SetConnectionString(databaseName)) { DataSource = $"127.0.0.1,{sqlPort}" };
 
         String sql = await File.ReadAllTextAsync(seedFile, cancellationToken).ConfigureAwait(false);
+        if (this.UseSharedSql) {
+            // Seed documents contain SQL connection strings with fixed database names.
+            sql = this.RewriteSeedDatabaseNames(sql);
+        }
         String[] batches = Regex.Split(
             sql,
             @"^\s*GO\s*(?:--.*)?$",
@@ -537,6 +546,7 @@ public abstract class BaseDockerHelper {
     }
 
     protected virtual String SetConnectionString(String databaseName, Boolean isSecure = false) {
+        databaseName = this.GetScenarioDatabaseName(databaseName);
         String encryptValue = String.Empty;
         if (!isSecure) {
             encryptValue = ";Encrypt=False";
@@ -547,6 +557,27 @@ public abstract class BaseDockerHelper {
         String connectionString = $"server={sqlServerContainerName},1433;user id={this.SqlCredentials.usename};password={this.SqlCredentials.password};database={databaseName}{encryptValue}";
 
         return connectionString;
+    }
+
+    private String GetScenarioDatabaseName(String databaseName) {
+        if (!this.UseSharedSql || String.Equals(databaseName, "master", StringComparison.OrdinalIgnoreCase))
+            return databaseName;
+
+        String suffix = $"-{this.TestId}";
+        String name = databaseName.EndsWith(suffix, StringComparison.OrdinalIgnoreCase) ? databaseName : databaseName + suffix;
+        if (name.Length > 128)
+            throw new InvalidOperationException("Scenario database name exceeds SQL Server's 128 character limit.");
+        this.ScenarioDatabases.TryAdd(name, 0);
+        return name;
+    }
+
+    protected String RewriteSeedDatabaseNames(String sql) {
+        if (!this.UseSharedSql)
+            return sql;
+
+        return Regex.Replace(sql, @"(?i)(\b(?:database|initial catalog)\s*=\s*)([a-z0-9_-]+)",
+            match => match.Groups[1].Value + this.GetScenarioDatabaseName(match.Groups[2].Value),
+            RegexOptions.None, TimeSpan.FromSeconds(2));
     }
 
     protected void CheckSqlConnection(IContainer databaseServerContainer) {
@@ -814,7 +845,7 @@ public abstract class BaseDockerHelper {
 }
 
 public abstract class NewDockerHelper : BaseDockerHelper {
-    protected NewDockerHelper() : base() {
+    protected NewDockerHelper(SqlServerTestRunFixture? sharedSql = null) : base(sharedSql) {
         StringSerialiser.Initialise(new SystemTextJsonSerializer(new System.Text.Json.JsonSerializerOptions()));
     }
 
@@ -892,8 +923,19 @@ public abstract class NewDockerHelper : BaseDockerHelper {
 
             this.ClientDetails = ("serviceClient", "Secret1");
 
-            INetwork testNetwork = await this.SetupTestNetwork();
-            this.TestNetworks.Add(testNetwork);
+            List<INetwork> startupNetworks;
+            if (this.UseSharedSql) {
+                SqlServerTestRunFixture sharedSql = this.SharedSql!;
+                this.SqlCredentials = (sharedSql.UserName, sharedSql.Password);
+                this.HostPorts[ContainerType.SqlServer] = sharedSql.MappedPort;
+                // The fixture owns this network and the SQL container.
+                startupNetworks = [sharedSql.Network];
+            }
+            else {
+                INetwork testNetwork = await this.SetupTestNetwork();
+                this.TestNetworks.Add(testNetwork);
+                startupNetworks = this.TestNetworks;
+            }
 
             Func<ContainerBuilder> ContainerSetupFunction(DockerServices service) =>
                 service switch {
@@ -920,8 +962,8 @@ public abstract class NewDockerHelper : BaseDockerHelper {
             foreach (IReadOnlyList<DockerServices> startupGroup in startupGroups) {
                 cancellationToken.ThrowIfCancellationRequested();
                 await Task.WhenAll(startupGroup
-                                   .Where(service => (dockerServices & service) == service)
-                                   .Select(service => StartWithTrace(ContainerSetupFunction(service), service, this.TestNetworks, cancellationToken)));
+                                   .Where(service => (dockerServices & service) == service && !(this.UseSharedSql && service == DockerServices.SqlServer))
+                                   .Select(service => StartWithTrace(ContainerSetupFunction(service), service, startupNetworks, cancellationToken)));
             }
 
             KurrentDBProjectionManagementClient projectionClient = new(this.ConfigureKurrentDbSettings());
@@ -1128,6 +1170,14 @@ public abstract class NewDockerHelper : BaseDockerHelper {
         }
 
         if (this.Containers.Count == 0 && this.TestNetworks.Count == 0) {
+            if (this.UseSharedSql && !this.ScenarioDatabases.IsEmpty) {
+                try {
+                    await this.DropScenarioDatabases().ConfigureAwait(false);
+                }
+                catch (Exception ex) {
+                    errors.Add(ex);
+                }
+            }
             try {
                 this.IntegrationTestCertificate?.Dispose();
                 this.IntegrationTestCertificate = null;
@@ -1139,6 +1189,41 @@ public abstract class NewDockerHelper : BaseDockerHelper {
         }
         if (errors.Count > 0)
             throw new AggregateException("Scenario resource cleanup failed.", errors);
+    }
+
+    private async Task DropScenarioDatabases() {
+        SqlServerTestRunFixture sharedSql = this.SharedSql!;
+        SqlConnectionStringBuilder connectionString = new() {
+            DataSource = $"127.0.0.1,{sharedSql.MappedPort}",
+            InitialCatalog = "master",
+            UserID = sharedSql.UserName,
+            Password = sharedSql.Password,
+            Encrypt = false,
+            Pooling = false,
+            ConnectTimeout = 10
+        };
+        await using SqlConnection connection = new(connectionString.ConnectionString);
+        await connection.OpenAsync(CancellationToken.None).ConfigureAwait(false);
+        List<Exception> errors = [];
+        foreach (String databaseName in this.ScenarioDatabases.Keys) {
+            try {
+                await using SqlCommand command = new(@"
+IF DB_ID(@name) IS NOT NULL
+BEGIN
+    DECLARE @sql nvarchar(max) = N'ALTER DATABASE ' + QUOTENAME(@name) + N' SET SINGLE_USER WITH ROLLBACK IMMEDIATE; DROP DATABASE ' + QUOTENAME(@name);
+    EXEC sys.sp_executesql @sql;
+END", connection);
+                command.CommandTimeout = 120;
+                command.Parameters.AddWithValue("@name", databaseName);
+                await command.ExecuteNonQueryAsync(CancellationToken.None).ConfigureAwait(false);
+                this.ScenarioDatabases.TryRemove(databaseName, out _);
+            }
+            catch (Exception ex) {
+                errors.Add(ex);
+            }
+        }
+        if (errors.Count > 0)
+            throw new AggregateException("Failed to drop scenario databases.", errors);
     }
 
     protected virtual List<String> GetRequiredProjections() {

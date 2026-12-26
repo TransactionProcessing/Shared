@@ -2,12 +2,14 @@
 
 namespace TransactionProcessing.Shared.IntegrationTesting.Tests;
 
+using TransactionProcessing.Shared.IntegrationTesting.TestContainers;
+
 using Logger;
 using NLog;
 using Reqnroll;
 
 public class TestDockerHelper : NewDockerHelper{
-    public TestDockerHelper()
+    public TestDockerHelper(SqlServerTestRunFixture? sharedSql = null) : base(sharedSql)
     {
         this.SetImageDetails(ContainerType.ConfigurationService, ("configurationservice:latest", false));
     }
@@ -35,7 +37,7 @@ public class GenericSteps
         logger.Initialise(LogManager.GetLogger(scenarioName), scenarioName);
         LogManager.Setup().SetupLogFactory(setup => setup.AddCallSiteHiddenAssembly(typeof(NlogLogger).Assembly));
 
-        this.TestingContext.DockerHelper = new TestDockerHelper();
+        this.TestingContext.DockerHelper = new TestDockerHelper(SharedSqlRunHooks.Sql);
         this.TestingContext.DockerHelper.Logger = logger;
 
         DockerServices services = DockerServices.SqlServer 

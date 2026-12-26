@@ -22,7 +22,7 @@ public sealed class SqlServerTestRunFixture : IAsyncDisposable
     private Boolean networkDisposed;
     private readonly SemaphoreSlim cleanupLock = new(1, 1);
 
-    private SqlServerTestRunFixture(
+    internal SqlServerTestRunFixture(
         String runId,
         DateTimeOffset startedAt,
         String containerName,
@@ -75,6 +75,7 @@ public sealed class SqlServerTestRunFixture : IAsyncDisposable
 
         try
         {
+            await network.CreateAsync(cancellationToken).ConfigureAwait(false);
             await container.StartAsync(cancellationToken).ConfigureAwait(false);
             fixture.MappedPort = container.GetMappedPublicPort(DockerPorts.SqlServerPort);
             await fixture.WaitForReadiness(cancellationToken).ConfigureAwait(false);
