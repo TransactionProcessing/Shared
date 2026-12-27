@@ -966,9 +966,11 @@ public abstract class NewDockerHelper : BaseDockerHelper {
                                    .Select(service => StartWithTrace(ContainerSetupFunction(service), service, startupNetworks, cancellationToken)));
             }
 
-            KurrentDBProjectionManagementClient projectionClient = new(this.ConfigureKurrentDbSettings());
-            this.ProjectionManager = new ProjectionManager(projectionClient);
-            await this.LoadEventStoreProjections(cancellationToken);
+            if ((dockerServices & DockerServices.KurrentDb) == DockerServices.KurrentDb) {
+                KurrentDBProjectionManagementClient projectionClient = new(this.ConfigureKurrentDbSettings());
+                this.ProjectionManager = new ProjectionManager(projectionClient);
+                await this.LoadEventStoreProjections(cancellationToken);
+            }
 
             cancellationToken.ThrowIfCancellationRequested();
 
