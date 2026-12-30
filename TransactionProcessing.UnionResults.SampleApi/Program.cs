@@ -11,13 +11,31 @@ var api = app.MapGroup("/api").AddUnionResultFilter();
 api.MapGet("/items/{id:int}", GetItem)
     .ProducesUnionResult<Item>();
 api.MapPost("/items", () => TypedResults.Created("/api/items/43", new Item(43, "Created")));
-api.MapDelete("/items/{id:int}", (int id) => UnionResults.Ok())
+api.MapDelete("/items/{id:int}", DeleteItem)
     .ProducesUnionResult();
 app.MapOpenApi();
 app.Run();
 
-static Result<Item> GetItem(int id) => id == 42
-    ? UnionResults.Ok(new Item(id, "Example"))
-    : new Error(ErrorType.NotFound, "Item does not exist.");
+static Result<Item> GetItem(int id)
+{
+    if (id <= 0)
+        return UnionResults.Invalid("Item ID must be positive.");
+
+    if (id != 42)
+        return UnionResults.NotFound("Item does not exist.");
+
+    return UnionResults.Success(new Item(id, "Example"));
+}
+
+static Result DeleteItem(int id)
+{
+    if (id <= 0)
+        return UnionResults.Invalid("Item ID must be positive.");
+
+    if (id != 42)
+        return UnionResults.NotFound("Item does not exist.");
+
+    return UnionResults.Success();
+}
 
 internal sealed record Item(int Id, string Name);

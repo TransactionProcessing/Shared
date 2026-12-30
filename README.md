@@ -118,11 +118,52 @@ The package serves version-specific OpenAPI documents at `/openapi/v1.json` and 
 
 ## UnionResults migration
 
-Use `Results.Ok()` for an empty success and `Results.Ok(value)` for a success with a payload. Both map to HTTP 200 through the ASP.NET Core adapter. Use `TypedResults.Created(...)` for HTTP 201 and `TypedResults.NoContent()` for HTTP 204.
+Previously, a generic method had to construct the error case directly.
+
+```csharp
+Result<Item> GetItem(int id)
+{
+    var item = repository.Find(id);
+    return item is null
+        ? new Error(ErrorType.NotFound, "Item does not exist.")
+        : Results.Ok(item);
+}
+```
+
+The new API supports early returns.
+
+Use `Results.Success()` for an empty success and `Results.Success(value)` for a success with a payload. Both map to HTTP 200 through the ASP.NET Core adapter. Use `TypedResults.Created(...)` for HTTP 201 and `TypedResults.NoContent()` for HTTP 204.
+
+```csharp
+Result<Item> GetItem(int id)
+{
+    if (id <= 0)
+        return Results.Invalid("Item ID must be positive.");
+
+    var item = repository.Find(id);
+    if (item is null)
+        return Results.NotFound("Item does not exist.");
+
+    return Results.Success(item);
+}
+```
+
+Category factories such as `NotFound` now return `Error`, which converts directly to either result type. `Results.Invalid("Name is required", "Email is invalid")` returns an `ErrorList`. Error lists must contain at least one error and all entries must share a category. Existing `Ok`, `Fail` and `Validation` helpers remain available, but callers relying on a category factory returning `Result` should update their types.
+
+For a known success, read the payload with `result.Data`. It throws `InvalidOperationException` for a failure or an uninitialised result. A successful null payload returns null. Use `TryGetValue` when the outcome is unknown.
+
+```csharp
+if (result.IsSuccess())
+{
+    var item = result.Data;
+}
+```
+
+Use `IsFailure()` to check either result type and `TryGetValue(out var value)` to inspect a generic result. A null payload can be a success. An uninitialised result is treated as a failure with a critical diagnostic.
 
 The adapter maps errors by `ErrorType`. Replace code-based status overrides with `UnionResultOptions.Map(ErrorType, statusCode)`. Problem Details clients can branch on `status` and display `title`. The former `code` and `codes` extensions are unavailable. Validation messages are now response-level entries in `errors[""]` because the new error type has no field name.
 
-`Map`, `Bind`, and `Tap` convert callback exceptions to critical errors. `Match` projects the selected case directly to the caller's return type, so exceptions from its callbacks propagate. Task-based operators accept a cancellation token for waiting on the input task. Pass that token to the asynchronous callback too if the callback needs to cancel its own work.
+Result-returning functional operators (`Map`, `Bind`, `Tap`, `Ensure` and `MapError`, including async variants) convert callback exceptions to critical errors. Cancellation exceptions propagate. `Match` returns an arbitrary type and propagates callback exceptions. Task-based operators accept a cancellation token for waiting on the input task. Pass that token to the asynchronous callback too if its work needs to cancel.
 
 `MapError` and `MapErrorAsync` preserve the error-list case. Every mapped entry must share one category. Mixed-category output throws `ArgumentException`.
 
