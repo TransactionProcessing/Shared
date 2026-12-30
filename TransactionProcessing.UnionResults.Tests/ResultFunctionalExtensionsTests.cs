@@ -309,8 +309,45 @@ public sealed class ResultFunctionalExtensionsTests
 
         pending.SetResult(Invalid);
 
-        Assert.Same(exception, await Assert.ThrowsAsync<InvalidOperationException>(() => mapped));
+        Assert.Equal(new Error(ErrorType.Critical, exception.Message), Assert.IsType<Error>((await mapped).Value));
         Assert.False(completedEarly);
+    }
+
+    [Fact]
+    public async Task Ensure_and_map_error_convert_callback_exceptions()
+    {
+        var failure = new InvalidOperationException(CallbackFailed);
+        var expected = new Error(ErrorType.Critical, failure.Message);
+        var value = Results.Success(42);
+        var empty = Results.Success();
+        Result<int> failed = Missing;
+        Result list = ValidationErrors;
+
+        Assert.Equal(expected, value.Ensure(_ => throw failure, Invalid).Value);
+        Assert.Equal(expected, empty.Ensure(() => throw failure, Invalid).Value);
+        Assert.Equal(expected, failed.MapError(_ => throw failure).Value);
+        Assert.Equal(expected, list.MapError(_ => throw failure).Value);
+        Assert.Equal(expected, (await value.EnsureAsync(_ => Task.FromException<bool>(failure), Invalid)).Value);
+        Assert.Equal(expected, (await empty.EnsureAsync(() => Task.FromException<bool>(failure), Invalid)).Value);
+        Assert.Equal(expected, (await failed.MapErrorAsync(_ => Task.FromException<Error>(failure))).Value);
+        Assert.Equal(expected, (await list.MapErrorAsync(_ => Task.FromException<Error>(failure))).Value);
+    }
+
+    [Fact]
+    public async Task Callback_cancellation_propagates_and_match_exceptions_propagate()
+    {
+        var cancellation = new OperationCanceledException();
+        var value = Results.Success(42);
+        Result<int> failed = Missing;
+        Assert.Throws<OperationCanceledException>(() => value.Map<int, int>(_ => throw cancellation));
+        Assert.Throws<OperationCanceledException>(() => value.Ensure(_ => throw cancellation, Invalid));
+        Assert.Throws<OperationCanceledException>(() => failed.MapError(_ => throw cancellation));
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() =>
+            value.MapAsync(_ => Task.FromException<int>(cancellation), TestContext.Current.CancellationToken));
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() =>
+            failed.MapErrorAsync(_ => Task.FromException<Error>(cancellation)));
+        var failure = new InvalidOperationException(CallbackFailed);
+        Assert.Same(failure, Assert.Throws<InvalidOperationException>(() => value.Match<int, int>(_ => throw failure, _ => 0)));
     }
 
     [Fact]
@@ -321,6 +358,16 @@ public sealed class ResultFunctionalExtensionsTests
 
         Assert.Throws<ArgumentException>("errors", () => result.MapError(MapOne));
         await Assert.ThrowsAsync<ArgumentException>("errors", () => result.MapErrorAsync(error => Task.FromResult(MapOne(error))));
+    }
+
+    [Fact]
+    public async Task Faulted_input_tasks_propagate_without_running_callbacks()
+    {
+        var failure = new InvalidOperationException(CallbackFailed);
+        var input = Task.FromException<Result<int>>(failure);
+        var mapped = input.Map(UnexpectedCallback<int, int>(), TestContext.Current.CancellationToken);
+
+        Assert.Same(failure, await Assert.ThrowsAsync<InvalidOperationException>(() => mapped));
     }
 
     [Fact]

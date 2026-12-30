@@ -5,6 +5,27 @@ namespace TransactionProcessing.UnionResults.Tests;
 public sealed class ResultExtensionsTests
 {
     [Fact]
+    public void Inspection_distinguishes_success_failure_null_and_default()
+    {
+        var value = Results.Success(42);
+        var nullable = Results.Success<string?>(null);
+        Result<int> failure = Results.NotFound("missing");
+        Result<int> uninitialized = default;
+
+        Assert.False(value.IsFailure());
+        Assert.True(value.TryGetValue(out var number));
+        Assert.Equal(42, number);
+        Assert.True(nullable.TryGetValue(out var nullValue));
+        Assert.Null(nullValue);
+        Assert.True(failure.IsFailure());
+        Assert.False(failure.TryGetValue(out _));
+        Assert.True(uninitialized.IsFailure());
+        Assert.False(uninitialized.TryGetValue(out _));
+        Assert.True(default(Result).IsFailure());
+        Assert.False(Results.Success().IsFailure());
+    }
+
+    [Fact]
     public void Successes_have_no_errors_or_error_message()
     {
         var result = Results.Ok();

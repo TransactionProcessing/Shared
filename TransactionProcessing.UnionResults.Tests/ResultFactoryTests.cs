@@ -5,6 +5,36 @@ namespace TransactionProcessing.UnionResults.Tests;
 public sealed class ResultFactoryTests
 {
     [Fact]
+    public void New_factories_return_cases_convertible_to_both_results()
+    {
+        Result empty = Results.Success();
+        Result<int> value = Results.Success(42);
+        Assert.IsType<Success>(empty.Value);
+        Assert.Equal(42, Assert.IsType<Success<int>>(value.Value).Value);
+
+        Error[] errors = [
+            Results.Invalid("invalid"), Results.NotFound("missing"), Results.Conflict("conflict"),
+            Results.Failure("failed"), Results.Unauthorized("unauthorized"), Results.Forbidden("forbidden"),
+            Results.Critical("critical"), Results.Unknown("unknown")
+        ];
+        ErrorType[] categories = [
+            ErrorType.Validation, ErrorType.NotFound, ErrorType.Conflict, ErrorType.Failure,
+            ErrorType.Unauthorized, ErrorType.Forbidden, ErrorType.Critical, ErrorType.Unknown
+        ];
+        for (var index = 0; index < errors.Length; index++)
+        {
+            Result result = errors[index];
+            Result<int> generic = errors[index];
+            Assert.Equal(categories[index], Assert.Single(result.GetErrors()).ErrorType);
+            Assert.Same(errors[index], Assert.Single(generic.GetErrors()));
+        }
+
+        Result<int> multiple = Results.Invalid("Name is required", "Email is invalid");
+        Assert.Equal(["Name is required", "Email is invalid"], multiple.GetErrors().Select(error => error.Message));
+        Assert.Throws<ArgumentException>(() => Results.Invalid(Array.Empty<string>()));
+    }
+
+    [Fact]
     public void Ok_creates_a_success_without_a_payload()
     {
         var result = Results.Ok();

@@ -14,6 +14,25 @@ namespace TransactionProcessing.UnionResults.AspNetCore.Tests;
 public sealed class FilterTests
 {
     [Fact]
+    public async Task New_factories_and_callback_failures_translate_to_http()
+    {
+        await using var app = await StartApp(api =>
+        {
+            api.MapGet("/success", () => Results.Success("value"));
+            api.MapGet("/invalid", () => (Result<string>)Results.Invalid("First", "Second"));
+            api.MapGet("/missing", () => (Result<string>)Results.NotFound("Missing"));
+            api.MapGet("/critical", () => Results.Success(1).Map<int, int>(_ => throw new InvalidOperationException("private detail")));
+        });
+        using var client = app.GetTestClient();
+        Assert.Equal("\"value\"", await client.GetStringAsync("/api/success", TestContext.Current.CancellationToken));
+        using var invalid = await GetProblem(client, "/api/invalid", 400);
+        Assert.Equal(2, invalid.RootElement.GetProperty("errors").GetProperty("").GetArrayLength());
+        using var missing = await GetProblem(client, "/api/missing", 404);
+        using var critical = await GetProblem(client, "/api/critical", 500);
+        Assert.DoesNotContain("private detail", critical.RootElement.GetRawText(), StringComparison.Ordinal);
+    }
+
+    [Fact]
     public async Task Writes_only_the_success_payload_and_supports_empty_success()
     {
         await using var app = await StartApp(api =>
