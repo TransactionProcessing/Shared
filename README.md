@@ -150,6 +150,15 @@ Result<Item> GetItem(int id)
 
 Category factories such as `NotFound` now return `Error`, which converts directly to either result type. `Results.Invalid("Name is required", "Email is invalid")` returns an `ErrorList`. Error lists must contain at least one error and all entries must share a category. Existing `Ok`, `Fail` and `Validation` helpers remain available, but callers relying on a category factory returning `Result` should update their types.
 
+For a known success, read the payload with `result.Data`. It throws `InvalidOperationException` for a failure or an uninitialised result. A successful null payload returns null. Use `TryGetValue` when the outcome is unknown.
+
+```csharp
+if (result.IsSuccess())
+{
+    var item = result.Data;
+}
+```
+
 Use `IsFailure()` to check either result type and `TryGetValue(out var value)` to inspect a generic result. A null payload can be a success. An uninitialised result is treated as a failure with a critical diagnostic.
 
 The adapter maps errors by `ErrorType`. Replace code-based status overrides with `UnionResultOptions.Map(ErrorType, statusCode)`. Problem Details clients can branch on `status` and display `title`. The former `code` and `codes` extensions are unavailable. Validation messages are now response-level entries in `errors[""]` because the new error type has no field name.

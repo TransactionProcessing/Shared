@@ -5,6 +5,25 @@ namespace TransactionProcessing.UnionResults.Tests;
 public sealed class ResultExtensionsTests
 {
     [Fact]
+    public void Data_returns_success_payload_including_null()
+    {
+        Assert.Equal(42, Results.Success(42).Data);
+        Assert.Null(Results.Success<string?>(null).Data);
+    }
+
+    [Fact]
+    public void Data_throws_for_failures_and_uninitialised_results()
+    {
+        Result<int> failure = Results.NotFound("Missing");
+        Result<int> multiple = Results.Invalid("Name is required", "Email is invalid");
+        Result<int> uninitialised = default;
+
+        Assert.Throws<InvalidOperationException>(() => failure.Data);
+        Assert.Throws<InvalidOperationException>(() => multiple.Data);
+        Assert.Throws<InvalidOperationException>(() => uninitialised.Data);
+    }
+
+    [Fact]
     public void Inspection_distinguishes_success_failure_null_and_default()
     {
         var value = Results.Success(42);

@@ -3,7 +3,14 @@ namespace TransactionProcessing.UnionResults;
 
 public union Result(Success, Error, ErrorList);
 
-public union Result<T>(Success<T>, Error, ErrorList);
+public union Result<T>(Success<T>, Error, ErrorList)
+{
+    /// <summary>Gets the successful value, including null when the success payload is null.</summary>
+    /// <exception cref="InvalidOperationException">The result is a failure or is uninitialised.</exception>
+    public T Data => Value is Success<T> success
+        ? success.Value
+        : throw new InvalidOperationException("Data is only available for a successful result.");
+}
 
 public sealed record Success();
 
