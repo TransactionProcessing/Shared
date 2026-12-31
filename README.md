@@ -4,8 +4,6 @@ Reusable .NET libraries for transaction-processing services, including logging, 
 
 [![Nightly Build](https://github.com/TransactionProcessing/TransactionProcessing.Shared/actions/workflows/nightlybuild.yml/badge.svg)](https://github.com/TransactionProcessing/TransactionProcessing.Shared/actions/workflows/nightlybuild.yml)
 [![Release](https://github.com/TransactionProcessing/TransactionProcessing.Shared/actions/workflows/createrelease.yml/badge.svg)](https://github.com/TransactionProcessing/TransactionProcessing.Shared/actions/workflows/createrelease.yml)
-[![Codacy Code Quality](https://app.codacy.com/project/badge/Grade/470520d84090465eaaa59b6061882392)](https://app.codacy.com/gh/TransactionProcessing/TransactionProcessing.Shared/dashboard?utm_source=gh&utm_medium=referral&utm_content=&utm_campaign=Badge_grade)
-[![Codacy Coverage](https://app.codacy.com/project/badge/Coverage/470520d84090465eaaa59b6061882392)](https://app.codacy.com/gh/TransactionProcessing/TransactionProcessing.Shared/dashboard?utm_source=gh&utm_medium=referral&utm_content=&utm_campaign=Badge_coverage)
 
 ## NuGet packages
 
