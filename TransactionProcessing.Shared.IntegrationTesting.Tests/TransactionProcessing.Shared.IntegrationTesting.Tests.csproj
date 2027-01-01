@@ -1,6 +1,7 @@
 ﻿<Project Sdk="Microsoft.NET.Sdk">
 
   <PropertyGroup>
+    <SonarQubeExclude>true</SonarQubeExclude>
 	  <TargetFrameworks>net11.0</TargetFrameworks>
 	  <EnableNUnitRunner>true</EnableNUnitRunner>
 	  <OutputType>Exe</OutputType>
